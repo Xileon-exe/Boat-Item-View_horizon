@@ -1,0 +1,13 @@
+id = "boatiview"
+name = "Boat Item View"
+version = "0.0.9"
+description = "View your held items whilst you sit in a moving boat!"
+authors = ["Léo (Xileon-exe)"]
+license = "LGPL-3.0-only"
+license_url = "https://github.com/Xileon-exe/Boat-Item-View_horizon/blob/main/LICENSE"
+credits = "50ap5ud5, author of the original Boat Item View; Treblero, for the original idea."
+homepage = "https://github.com/Xileon-exe/Boat-Item-View_horizon"
+issues = "https://github.com/Xileon-exe/Boat-Item-View_horizon/issues"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]

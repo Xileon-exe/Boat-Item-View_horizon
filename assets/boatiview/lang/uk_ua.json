@@ -1,0 +1,13 @@
+{
+  "boatiview.configuration.client": "Клієнт Boat Item View",
+  "boatiview.configuration.section.boatiview.client.toml": "Налаштування клієнта",
+  "boatiview.configuration.section.boatiview.client.toml.title": "Налаштування клієнта",
+  "boatiview.configuration.show_hands": "Показувати предмети в рухомому човні",
+  "boatiview.configuration.show_hands.tooltip": "Перемикає відображення предмета в руці під час руху човна",
+  "boatiview.configuration.title": "Boat Item View",
+  "boatiview.configuration.whitelisted_items": "Відображувані предмети в рухомому човні",
+  "boatiview.configuration.whitelisted_items.tooltip": "Предмети, які залишатимуться відображатися в руці. Додавання символу «*» після ідентифікатора мода включатиме всі предмети з мода. Наприклад, «modid:*». Якщо ідентифікатор мода не вказано перед символом «*», будуть включені всі предмети. Наприклад, «*»",
+  "text.autoconfig.boatiview.option.clientConfig.show_hands": "Показувати предмети в рухомому човні",
+  "text.autoconfig.boatiview.option.clientConfig.whitelisted_items": "Відображувані предмети в рухомому човні",
+  "text.autoconfig.boatiview.title": "Boat Item View"
+}

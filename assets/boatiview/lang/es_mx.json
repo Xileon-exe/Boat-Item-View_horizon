@@ -1,0 +1,13 @@
+{
+  "boatiview.configuration.client": "Boat Item View Client",
+  "boatiview.configuration.section.boatiview.client.toml": "Client settings",
+  "boatiview.configuration.section.boatiview.client.toml.title": "Client settings",
+  "boatiview.configuration.show_hands": "Objetos que se mostraran cuando el barco esté en movimiento",
+  "boatiview.configuration.show_hands.tooltip": "Activa o desactiva que el objeto en la mano se muestre mientras el barco se mueve",
+  "boatiview.configuration.title": "Boat Item View",
+  "boatiview.configuration.whitelisted_items": "Mostrar objetos mientras el barco se mueve",
+  "boatiview.configuration.whitelisted_items.tooltip": "Objetos que se mantienen en la mano mientras el barco se mueve. «modid:*» incluye todos los objetos de un mod y «*» todos los objetos.",
+  "text.autoconfig.boatiview.option.clientConfig.show_hands": "Objetos que se mostraran cuando el barco esté en movimiento",
+  "text.autoconfig.boatiview.option.clientConfig.whitelisted_items": "Mostrar objetos mientras el barco se mueve",
+  "text.autoconfig.boatiview.title": "Boat Item View"
+}
