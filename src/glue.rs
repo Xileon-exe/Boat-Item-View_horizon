@@ -47,6 +47,10 @@ pub struct Mod {
     /// kept until the game's equip height has come back to 0, so releasing a
     /// key does not drop the hand for the ticks the game needs to raise it.
     lifting: AtomicBool,
+    /// Whether the Mods-page toggle has been started from the config file in
+    /// this session. The file is the original's only switch, so the toggle
+    /// must not keep a stale value that contradicts it.
+    seeded: AtomicBool,
 }
 
 impl Default for Mod {
@@ -54,6 +58,7 @@ impl Default for Mod {
         Self {
             config: Mutex::new(ClientConfig::default()),
             lifting: AtomicBool::new(false),
+            seeded: AtomicBool::new(false),
         }
     }
 }
@@ -64,6 +69,30 @@ impl Mod {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Starts the Mods-page toggle from the original's file, once per session,
+    /// and answers whether the feature is on.
+    ///
+    /// The original has one switch: `BConfig.BClientConfig.show_hands`, read
+    /// from `config/boatiview/client.toml`. The Mods-page toggle is this port's
+    /// own way of flipping the same option, and Horizon keeps the player's
+    /// choice in `horizon-mod-data/<mod id>/show_hands`; a value left there by
+    /// an older build would otherwise decide against the file. So on the first
+    /// hand drawn with the hands busy, a choice that differs from the file is
+    /// replaced by it — the file's value, `true` by default, is what the
+    /// runtime starts from. After that the toggle is the player's again.
+    fn show_hands(&self, host: &dyn ClientHost, config: &ClientConfig) -> bool {
+        if !self.seeded.swap(true, Ordering::Relaxed)
+            && host.setting_bool(SHOW_HANDS_SETTING) != Some(config.show_hands)
+        {
+            let value = if config.show_hands { "true" } else { "false" };
+            host.set_setting(MOD_ID, SHOW_HANDS_SETTING, value);
+        }
+        config.show_hands
+            && host
+                .setting_bool(SHOW_HANDS_SETTING)
+                .unwrap_or(logic::DEFAULT_SHOW_HANDS)
     }
 
     /// Reads a registered config of this mod's. Every mod hears every config,
@@ -152,11 +181,7 @@ impl Hooks for Mod {
         }
         let config = self.config();
         // The original's `Services.CONFIG_HELPER.showHands()`.
-        let enabled = config.show_hands
-            && host
-                .setting_bool(SHOW_HANDS_SETTING)
-                .unwrap_or(logic::DEFAULT_SHOW_HANDS);
-        if !enabled {
+        if !self.show_hands(host, &config) {
             return Flow::Continue;
         }
         // `BuiltInRegistries.ITEM.getKey` of the stack the hand shows: the
