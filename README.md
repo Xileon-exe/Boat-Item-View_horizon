@@ -30,7 +30,7 @@ are listed one row at a time in [PARITY.md](PARITY.md).
 
 ## Install
 
-1. Put `boatiview-0.0.9.hmod` in the game's `horizon-mods/` folder.
+1. Put `boatiview.hmod` in the game's `horizon-mods/` folder.
 2. Restart the whole game.
 3. Hold an item that is on the list (a filled map by default) and paddle a
    boat. The item stays in view.
@@ -69,9 +69,9 @@ The mod builds inside a Horizon game checkout, against that checkout's own SDK:
 git clone https://github.com/Xileon-exe/Boat-Item-View_horizon.git boatiview
 cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
 cd boatiview
-cargo horizon-mod build --wasm   # writes target/horizon-mod/boatiview.hmod
-cargo horizon-mod check          # the package against its build
-cargo test                       # the original's decisions, without the game
+cargo horizon-mod build --wasm                             # writes target/horizon-mod/boatiview.hmod
+cargo horizon-mod check target/horizon-mod/boatiview.hmod  # reads the package back
+cargo test                                                 # the original's decisions, without the game
 ```
 
 `Cargo.toml` names the API by path (`../crates/horizon-mod-api`), which is what
