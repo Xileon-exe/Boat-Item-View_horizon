@@ -18,7 +18,9 @@ re-implemented in Rust against Horizon's mod API and built to WebAssembly.
 | Held item shown while rowing a boat | ported |
 | Same item, same hand, same place as when standing | ported |
 | `show_hands` (on by default) | ported |
-| `whitelisted_items` (default `minecraft:filled_map`) | ported |
+| Every hand shown while rowing, whatever it holds, an empty one included | default |
+| `whitelist_only` (off by default): only `whitelisted_items` show | this port's own option |
+| `whitelisted_items` (default `minecraft:filled_map`) | ported, read when `whitelist_only = true` |
 | `*` and `modid:*` wildcards | ported |
 | Config file `config/boatiview/client.toml` | ported, same keys and defaults |
 | Cloth Config / Mod Menu screens | replaced by the Mods page and the file |
@@ -32,8 +34,9 @@ are listed one row at a time in [PARITY.md](PARITY.md).
 
 1. Put `boatiview.hmod` in the game's `horizon-mods/` folder.
 2. Restart the whole game.
-3. Hold an item that is on the list (a filled map by default) and paddle a
-   boat. The item stays in view.
+3. Hold anything and paddle a boat: the item, or the empty hand, stays in view
+   whatever it is. With `whitelist_only = true`, only the items of
+   `whitelisted_items` do.
 
 This is a client mod. It changes nothing on a server, and a server without it
 works the same.
@@ -44,13 +47,22 @@ works the same.
 button), with the original's label and hover explanation.
 
 The item list lives in `config/boatiview/client.toml`, the same file, keys and
-defaults as the original:
+defaults as the original, plus one key of this port:
 
 ```toml
 #Toggle whether the item held in hand should be rendered whilst the boat is moving
 show_hands = true
+#Show the hand whatever it holds. Set to true to keep only the items listed below
+whitelist_only = false
 whitelisted_items = ["minecraft:filled_map"]
 ```
+
+`whitelist_only` is off by default, so every hand is shown while rowing — the
+item you hold, an item of another mod, or the bare arm of an empty hand — which
+is what the original's own description promises. Set it to `true` to get the
+original's rule back: only the items of `whitelisted_items` are shown. A file
+written before this key existed keeps the default, `false`, so upgrading
+changes nothing.
 
 An entry is an item id. `modid:*` keeps every item of a mod, and `*` keeps
 every item. The file can also switch the feature off on its own: the feature
@@ -62,21 +74,22 @@ original documents. Changes are read within a second of saving.
 
 ## Build
 
-The mod builds inside a Horizon game checkout, against that checkout's own SDK:
+The mod builds against the SDK of the Horizon build it pins
+(`[package.metadata.horizon] sdk` in `Cargo.toml`), which `cargo horizon-mod`
+fetches into `.horizon/sdk/`:
 
 ```sh
-# in the root of a Horizon game checkout
 git clone https://github.com/Xileon-exe/Boat-Item-View_horizon.git boatiview
-cargo install --locked --git https://github.com/horizon-rust/horizon cargo-horizon-mod
+cargo install --locked --git https://gitlab.com/horizon-rust/horizon cargo-horizon-mod
 cd boatiview
 cargo horizon-mod build --wasm                             # writes target/horizon-mod/boatiview.hmod
 cargo horizon-mod check target/horizon-mod/boatiview.hmod  # reads the package back
 cargo test                                                 # the original's decisions, without the game
 ```
 
-`Cargo.toml` names the API by path (`../crates/horizon-mod-api`), which is what
-a project inside the game checkout uses; the build packs
-`target/horizon-mod/boatiview.hmod`.
+`Cargo.toml` names the API by path (`.horizon/sdk/api/crates/horizon-mod-api`),
+the only form the tool takes; the build packs
+`target/horizon-mod/boatiview.hmod`, with `icon.png` beside the manifest.
 
 ## Licence
 
