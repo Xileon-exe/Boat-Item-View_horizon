@@ -15,21 +15,28 @@ use crate::logic;
 pub const CONFIG_FILE: &str = "boatiview/client.toml";
 
 /// The text written when the file is missing: the original's keys, order and
-/// defaults, with its `@Comment` texts as TOML comments.
+/// defaults, with its `@Comment` texts as TOML comments, plus this port's
+/// `whitelist_only`, which the original does not have.
 pub const DEFAULT_TEXT: &str = "\
 #Toggle whether the item held in hand should be rendered whilst the boat is moving
 show_hands = true
+#Show the hand whatever it holds. Set to true to keep only the items listed below
+whitelist_only = false
 #List of items that will make the hand display when a boat is moving. Seperate every entry except the last one with commas
 #To include all items for a particular modid use the wildcard character '*'. E.g. modid:*.
 #If no Mod ID is specified before the '*' character, all items will be included. E.g. '*'
 whitelisted_items = [\"minecraft:filled_map\"]
 ";
 
-/// `BConfig$BClientConfig`: the client's two options.
+/// `BConfig$BClientConfig`: the client's options, the original's two and this
+/// port's `whitelist_only`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientConfig {
     /// `show_hands = true`.
     pub show_hands: bool,
+    /// `whitelist_only = false`: show every hand, or only the listed items.
+    /// This port's own key, not one of the original's.
+    pub whitelist_only: bool,
     /// `whitelisted_items = ["minecraft:filled_map"]`.
     pub whitelisted_items: Vec<String>,
 }
@@ -38,6 +45,7 @@ impl Default for ClientConfig {
     fn default() -> Self {
         Self {
             show_hands: logic::DEFAULT_SHOW_HANDS,
+            whitelist_only: logic::DEFAULT_WHITELIST_ONLY,
             whitelisted_items: logic::DEFAULT_WHITELISTED_ITEMS
                 .iter()
                 .map(|entry| (*entry).to_owned())
@@ -85,6 +93,11 @@ fn apply(config: &mut ClientConfig, entry: &str) {
         "show_hands" => {
             if let Some(show) = parse_bool(value) {
                 config.show_hands = show;
+            }
+        }
+        "whitelist_only" => {
+            if let Some(only) = parse_bool(value) {
+                config.whitelist_only = only;
             }
         }
         "whitelisted_items" => {
@@ -212,6 +225,7 @@ mod tests {
     fn the_written_file_parses_back_to_the_defaults() {
         assert_eq!(parse(DEFAULT_TEXT), ClientConfig::default());
         assert_eq!(ClientConfig::default().show_hands, true);
+        assert_eq!(ClientConfig::default().whitelist_only, false);
         assert_eq!(
             ClientConfig::default().whitelisted_items,
             vec!["minecraft:filled_map".to_owned()]
@@ -222,6 +236,25 @@ mod tests {
     fn the_original_file_switches_the_feature_off() {
         let text = "show_hands = false\nwhitelisted_items = [\"minecraft:filled_map\"]\n";
         assert!(!parse(text).show_hands);
+    }
+
+    /// A file written before `whitelist_only` existed — the original's own
+    /// two keys — keeps showing every hand.
+    #[test]
+    fn a_file_without_the_new_key_shows_every_hand() {
+        let text = "show_hands = true\nwhitelisted_items = [\"minecraft:filled_map\"]\n";
+        let config = parse(text);
+        assert_eq!(config.whitelist_only, false);
+        assert_eq!(config, ClientConfig::default());
+    }
+
+    #[test]
+    fn whitelist_only_is_read_in_both_states() {
+        assert!(parse("whitelist_only = true").whitelist_only);
+        assert!(!parse("whitelist_only = false").whitelist_only);
+        assert!(!parse("whitelist_only = maybe").whitelist_only);
+        assert!(parse("[client]\nwhitelist_only = true\n").whitelist_only);
+        assert!(parse("  whitelist_only = true # on  \n").whitelist_only);
     }
 
     #[test]
