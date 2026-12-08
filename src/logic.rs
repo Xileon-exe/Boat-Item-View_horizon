@@ -25,6 +25,16 @@ pub const DEFAULT_WHITELISTED_ITEMS: [&str; 1] = ["minecraft:filled_map"];
 /// `BConfig.BClientConfig.show_hands`' default.
 pub const DEFAULT_SHOW_HANDS: bool = true;
 
+/// `whitelist_only`'s default: off, so every hand is shown while rowing — the
+/// held item, an item of another mod, or the bare arm of an empty hand.
+///
+/// This is the port's own switch, not one of the original's options: the
+/// original keeps only the items of `whitelisted_items`, which by default is
+/// `minecraft:filled_map` alone. Switching this on restores that behaviour
+/// exactly; leaving it off is what "the item in your hand stays visible"
+/// means for every item.
+pub const DEFAULT_WHITELIST_ONLY: bool = false;
+
 /// The item an empty hand shows, as `BuiltInRegistries.ITEM.getKey` names it
 /// (`Items.AIR`), so a list entry of `minecraft:air` (or `*`, or
 /// `minecraft:*`) matches an empty hand exactly as in the original.
@@ -82,17 +92,32 @@ pub fn whitelisted<S: AsRef<str>>(entries: &[S], item: &str) -> bool {
     false
 }
 
-/// The hand's lift back to its fully-equipped place, or `None` when the
-/// original would leave the hand dropped.
+/// The hand's lift back to its fully-equipped place, or `None` when the hand
+/// stays dropped.
 ///
 /// `equip` is `HandRender::equip`: the inverse equip height including the
 /// item's swap animation scale, which is what the renderer displaces the hand
 /// by. `item` is the stack the hand shows (`EMPTY_ITEM` for an empty hand).
-pub fn lift<S: AsRef<str>>(entries: &[S], item: &str, equip: f32) -> Option<f32> {
-    if entries.is_empty() || !equip.is_finite() || equip <= 0.0 {
+///
+/// `whitelist_only` is the port's own switch on top of the original's
+/// `whitelisted_items`. Off — the default — the list is not a filter at all:
+/// every hand is lifted, the item, an item of another mod, or the bare arm of
+/// an empty hand. On, the list decides exactly as the original's
+/// `ClientHandler.modifyHandRender` does, so only its entries are lifted.
+///
+/// The list is tested here, in the decision, and never in the drawing path:
+/// every case — a listed item, an unlisted one, an item from a mod, an empty
+/// hand — leaves through this one function.
+pub fn lift<S: AsRef<str>>(
+    whitelist_only: bool,
+    entries: &[S],
+    item: &str,
+    equip: f32,
+) -> Option<f32> {
+    if !equip.is_finite() || equip <= 0.0 {
         return None;
     }
-    if !whitelisted(entries, item) {
+    if whitelist_only && (entries.is_empty() || !whitelisted(entries, item)) {
         return None;
     }
     let factor = if item == MAP_ITEM {
@@ -194,28 +219,91 @@ mod tests {
     fn the_lift_is_the_renderers_own_displacement() {
         let entries = ["minecraft:filled_map"];
         assert_eq!(
-            lift(&entries, "minecraft:filled_map", 1.0),
+            lift(true, &entries, "minecraft:filled_map", 1.0),
             Some(MAP_EQUIP_LIFT)
         );
         assert_eq!(
-            lift(&entries, "minecraft:filled_map", 0.4),
+            lift(true, &entries, "minecraft:filled_map", 0.4),
             Some(0.4 * MAP_EQUIP_LIFT)
         );
-        assert_eq!(lift(&entries, "minecraft:filled_map", 0.0), None);
-        assert_eq!(lift(&entries, "minecraft:carrot", 1.0), None);
-        assert_eq!(lift::<&str>(&[], "minecraft:filled_map", 1.0), None);
-        assert_eq!(lift(&entries, "minecraft:filled_map", f32::NAN), None);
+        assert_eq!(lift(true, &entries, "minecraft:filled_map", 0.0), None);
+        assert_eq!(lift(true, &entries, "minecraft:carrot", 1.0), None);
+        assert_eq!(lift::<&str>(true, &[], "minecraft:filled_map", 1.0), None);
+        assert_eq!(lift(true, &entries, "minecraft:filled_map", f32::NAN), None);
     }
 
     /// Everything but a map uses the item and arm factor.
     #[test]
     fn items_and_bare_arms_use_the_item_factor() {
         let entries = ["*"];
-        assert_eq!(lift(&entries, "minecraft:carrot", 1.0), Some(ITEM_EQUIP_LIFT));
-        assert_eq!(lift(&entries, EMPTY_ITEM, 1.0), Some(ITEM_EQUIP_LIFT));
         assert_eq!(
-            lift(&entries, "minecraft:filled_map", 1.0),
+            lift(true, &entries, "minecraft:carrot", 1.0),
+            Some(ITEM_EQUIP_LIFT)
+        );
+        assert_eq!(lift(true, &entries, EMPTY_ITEM, 1.0), Some(ITEM_EQUIP_LIFT));
+        assert_eq!(
+            lift(true, &entries, "minecraft:filled_map", 1.0),
             Some(MAP_EQUIP_LIFT)
+        );
+    }
+
+    /// `whitelist_only = false` (the default): the list is not a filter, so
+    /// the hand shows whatever it holds — a listed item, an unlisted one, an
+    /// item of another mod, and the bare arm of an empty hand.
+    #[test]
+    fn every_hand_is_lifted_while_the_list_is_not_a_filter() {
+        assert!(!DEFAULT_WHITELIST_ONLY);
+        let entries = DEFAULT_WHITELISTED_ITEMS;
+        for item in [
+            "minecraft:filled_map",
+            "minecraft:carrot",
+            "minecraft:oak_boat",
+            EMPTY_ITEM,
+            "some_mod:thing",
+        ] {
+            let expected = if item == MAP_ITEM {
+                MAP_EQUIP_LIFT
+            } else {
+                ITEM_EQUIP_LIFT
+            };
+            assert_eq!(lift(false, &entries, item, 1.0), Some(expected), "{item}");
+        }
+        // Even an empty list keeps every hand: nothing is being filtered.
+        assert_eq!(
+            lift::<&str>(false, &[], "minecraft:carrot", 1.0),
+            Some(ITEM_EQUIP_LIFT)
+        );
+        // The renderer's own numbers still decide whether a hand is dropped.
+        assert_eq!(lift(false, &entries, "minecraft:carrot", 0.0), None);
+        assert_eq!(lift(false, &entries, "minecraft:carrot", f32::NAN), None);
+    }
+
+    /// `whitelist_only = true`: the original's behaviour, one case for one,
+    /// on the default list and on a custom one.
+    #[test]
+    fn the_list_filters_the_hand_when_it_is_switched_on() {
+        let entries = DEFAULT_WHITELISTED_ITEMS;
+        assert_eq!(
+            lift(true, &entries, "minecraft:filled_map", 1.0),
+            Some(MAP_EQUIP_LIFT)
+        );
+        assert_eq!(lift(true, &entries, "minecraft:carrot", 1.0), None);
+        assert_eq!(lift(true, &entries, EMPTY_ITEM, 1.0), None);
+        assert_eq!(lift(true, &entries, "some_mod:thing", 1.0), None);
+        let custom = ["minecraft:carrot", "some_mod:*"];
+        assert_eq!(
+            lift(true, &custom, "minecraft:carrot", 1.0),
+            Some(ITEM_EQUIP_LIFT)
+        );
+        assert_eq!(
+            lift(true, &custom, "some_mod:thing", 0.5),
+            Some(0.5 * ITEM_EQUIP_LIFT)
+        );
+        assert_eq!(lift(true, &custom, EMPTY_ITEM, 1.0), None);
+        // `*` keeps the empty hand too, as in the original.
+        assert_eq!(
+            lift(true, &["*"], EMPTY_ITEM, 1.0),
+            Some(ITEM_EQUIP_LIFT)
         );
     }
 
