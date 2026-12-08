@@ -1,6 +1,6 @@
 [package]
 name = "boatiview"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99"
 description = "View your held items whilst you sit in a moving boat!"
@@ -8,12 +8,13 @@ license = "LGPL-3.0-only"
 authors = ["Léo (Xileon-exe)"]
 publish = false
 
-# The mod lives inside a Horizon game checkout (see README, "Build"): its own
-# empty workspace keeps Cargo from joining the game's.
+# This crate is its own workspace, so Cargo never joins a game checkout the
+# folder happens to sit in; the API comes from the SDK of the pinned build
+# (see README, "Build").
 [workspace]
 
 [dependencies]
-horizon-mod-api = { path = "../crates/horizon-mod-api" }
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 
 # The SDK build this mod is made for: `cargo horizon-mod update` moves it.
 [package.metadata.horizon]

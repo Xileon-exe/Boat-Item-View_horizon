@@ -191,7 +191,15 @@ impl Hooks for Mod {
             Some(stack) => stack.item().id(host),
             None => logic::EMPTY_ITEM.to_owned(),
         };
-        if let Some(lift) = logic::lift(&config.whitelisted_items, &item, equip) {
+        // Every case goes through the same decision: `whitelist_only` off lifts
+        // whatever the hand holds, an empty hand included; on, the list is the
+        // original's filter.
+        if let Some(lift) = logic::lift(
+            config.whitelist_only,
+            &config.whitelisted_items,
+            &item,
+            equip,
+        ) {
             event.render.translation[1] += lift;
         }
         Flow::Continue
