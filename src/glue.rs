@@ -1,5 +1,5 @@
 //! The Horizon glue: `render_hand` (the moment the original mixin hooks),
-//! the mod's config file and its Mods-page toggle.
+//! the mod's config file, its Mods-page toggle and its diagnostic file.
 //!
 //! The original injects into `ItemInHandRenderer.tick`, just before the
 //! game asks `LocalPlayer.isHandsBusy()`, and while the hands are busy it
@@ -15,9 +15,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mod_api::{
-    self, ClientHost, Config, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigReloadingEvent,
-    Flow, Hooks, HostSide, RegisterConfigsEvent, Registrar, RegistrationContext, RenderHandEvent,
-    SettingSpec,
+    self, ClientHost, Config, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigPath,
+    ConfigReloadingEvent, Flow, Hooks, HostSide, RegisterConfigsEvent, Registrar,
+    RegistrationContext, RenderHandEvent, SettingSpec,
 };
 
 use crate::config::{self, ClientConfig};
@@ -32,12 +32,67 @@ const SHOW_HANDS_SETTING: &str = "show_hands";
 const SHOW_HANDS_LABEL: &str = "boatiview.configuration.show_hands";
 const SHOW_HANDS_TOOLTIP: &str = "boatiview.configuration.show_hands.tooltip";
 
-/// The vanilla gameplay mappings `LocalPlayer.isHandsBusy` reads: a
-/// movement key held while paddling.
-const MOVEMENT_KEYS: [&str; 4] = ["key.forward", "key.back", "key.left", "key.right"];
-
 /// Every vanilla boat and raft id ends in one of these.
 const BOAT_SUFFIXES: [&str; 2] = ["_boat", "_raft"];
+
+/// The diagnostic file, in the mod's own `horizon-mod-data/boatiview/`.
+const DIAG_FILE: &str = "render_hand.txt";
+
+/// The lines kept in the diagnostic file, oldest first.
+const DIAG_LINES: usize = 24;
+
+/// How often a steady state is written again, in seconds.
+const DIAG_EVERY: u64 = 10;
+
+/// The player's ride, as `render_hand`'s guard reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Ride {
+    /// No local player answered: not in a client world, or both reads failed.
+    NoPlayer,
+    /// On foot.
+    OnFoot,
+    /// In a vehicle, with its entity kind's id when that read answers.
+    Vehicle { id: Option<String> },
+}
+
+impl Ride {
+    /// Whether this is a boat or a raft: the vehicle the original's
+    /// `isHandsBusy` needs, and the one guard the lift keeps.
+    fn is_boat(&self) -> bool {
+        matches!(self, Ride::Vehicle { id: Some(id) } if is_boat(id))
+    }
+
+    /// A number for the diagnostic's change test: a line is written when this
+    /// or `equip` differs from the last one.
+    fn code(&self) -> u64 {
+        match self {
+            Ride::NoPlayer => 0,
+            Ride::OnFoot => 1,
+            Ride::Vehicle { id: None } => 2,
+            Ride::Vehicle { id: Some(id) } if is_boat(id) => 3,
+            Ride::Vehicle { id: Some(_) } => 4,
+        }
+    }
+
+    /// The diagnostic's word for it.
+    fn describe(&self) -> String {
+        match self {
+            Ride::NoPlayer => "no_local_player".to_owned(),
+            Ride::OnFoot => "on_foot".to_owned(),
+            Ride::Vehicle { id: None } => "vehicle:unknown".to_owned(),
+            Ride::Vehicle { id: Some(id) } => format!("vehicle:{id}"),
+        }
+    }
+}
+
+/// The diagnostic file's state: the last line written and the lines kept.
+#[derive(Default)]
+struct Diagnostics {
+    /// The second of the last line, and the state it described.
+    written: Option<(u64, u64)>,
+    /// The lines written, oldest first, at most `DIAG_LINES` of them.
+    lines: Vec<String>,
+}
 
 /// The mod.
 pub struct Mod {
@@ -51,6 +106,8 @@ pub struct Mod {
     /// this session. The file is the original's only switch, so the toggle
     /// must not keep a stale value that contradicts it.
     seeded: AtomicBool,
+    /// The diagnostic file's last lines: which conditions `render_hand` saw.
+    diagnostics: Mutex<Diagnostics>,
 }
 
 impl Default for Mod {
@@ -59,6 +116,7 @@ impl Default for Mod {
             config: Mutex::new(ClientConfig::default()),
             lifting: AtomicBool::new(false),
             seeded: AtomicBool::new(false),
+            diagnostics: Mutex::new(Diagnostics::default()),
         }
     }
 }
@@ -109,29 +167,78 @@ impl Mod {
     }
 }
 
-/// `LocalPlayer.isHandsBusy`: paddling a boat this player controls. Horizon
-/// reads it as riding a boat plus a movement key held, so this does too.
-fn rowing(host: &dyn ClientHost) -> bool {
-    let moving = MOVEMENT_KEYS.iter().any(|key| {
-        host.mapping(key)
-            .ok()
-            .flatten()
-            .is_some_and(|mapping| mapping.down)
-    });
-    if !moving {
-        return false;
+impl Mod {
+    /// Writes the last `render_hand` states to
+    /// `horizon-mod-data/boatiview/render_hand.txt`: what `equip` was, what the
+    /// player rides and the lift that was applied. It says whether the hook
+    /// runs and which of its conditions breaks.
+    ///
+    /// It writes at most one line a second, and then only when `equip` or the
+    /// ride changed, or ten seconds have passed since the last line, so a
+    /// steady world does not make the file grow.
+    fn diagnose(&self, host: &dyn ClientHost, equip: f32, ride: &Ride, lift: Option<f32>) {
+        let second = host.millis() / 1_000;
+        let Ok(path) = ConfigPath::new(DIAG_FILE) else {
+            return;
+        };
+        let mut diagnostics = self
+            .diagnostics
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((last, last_state)) = diagnostics.written {
+            if second <= last {
+                return;
+            }
+            if last_state == state_of(equip, ride) && second - last < DIAG_EVERY {
+                return;
+            }
+        }
+        let lift = match lift {
+            Some(lift) => format!("{lift:.2}"),
+            None => "none".to_owned(),
+        };
+        diagnostics.lines.push(format!(
+            "{second}s equip={equip:.2} ride={} lift={lift}",
+            ride.describe()
+        ));
+        let extra = diagnostics.lines.len().saturating_sub(DIAG_LINES);
+        diagnostics.lines.drain(..extra);
+        let mut text = diagnostics.lines.join("\n");
+        text.push('\n');
+        let _ = host.data_files().write(&path, text.as_bytes());
+        diagnostics.written = Some((second, state_of(equip, ride)));
     }
-    // The view follows the local player in first person; a camera on another
-    // entity is not the player's own hands.
-    let Some(player) = host.camera_entity() else {
-        return false;
+}
+
+/// The diagnostic's state: `equip` in hundredths and the ride, so a line is
+/// written when either changes.
+fn state_of(equip: f32, ride: &Ride) -> u64 {
+    let equip = (equip.max(0.0) * 100.0).round() as u64;
+    equip | ride.code() << 32
+}
+
+/// What the local player rides. The original's `isHandsBusy` is "paddling a
+/// boat this player controls"; Horizon answers that with the player's vehicle,
+/// so this does too, and only the boat or raft test is left.
+///
+/// It reads the local player first, then the camera entity, which is that same
+/// player in first person; a movement key is not read, since Horizon's own
+/// `hands_busy` does not need one and a mapping that answers nothing must not
+/// stop the lift.
+fn ride(host: &dyn ClientHost) -> Ride {
+    let Some(player) = host
+        .local_player()
+        .map(|player| player.entity())
+        .or_else(|| host.camera_entity())
+    else {
+        return Ride::NoPlayer;
     };
     let Some(vehicle) = player.vehicle(host) else {
-        return false;
+        return Ride::OnFoot;
     };
-    vehicle
-        .kind(host)
-        .is_some_and(|kind| is_boat(&kind.id(host)))
+    Ride::Vehicle {
+        id: vehicle.kind(host).map(|kind| kind.id(host)),
+    }
 }
 
 fn is_boat(id: &str) -> bool {
@@ -167,39 +274,43 @@ impl Hooks for Mod {
 
     fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
         let equip = event.render.equip;
-        if !(equip > 0.0) {
-            // Fully equipped: the game is not dropping this hand, so nothing
-            // is being held up any more.
-            self.lifting.store(false, Ordering::Relaxed);
-            return Flow::Continue;
-        }
-        if rowing(host) {
-            self.lifting.store(true, Ordering::Relaxed);
-        }
-        if !self.lifting.load(Ordering::Relaxed) {
-            return Flow::Continue;
-        }
-        let config = self.config();
-        // The original's `Services.CONFIG_HELPER.showHands()`.
-        if !self.show_hands(host, &config) {
-            return Flow::Continue;
-        }
-        // `BuiltInRegistries.ITEM.getKey` of the stack the hand shows: the
-        // original reads the held stack, and the game shows that one once the
-        // hand is down.
-        let item = match event.render.stack {
-            Some(stack) => stack.item().id(host),
-            None => logic::EMPTY_ITEM.to_owned(),
+        let ride = ride(host);
+        let lift = 'lift: {
+            if !(equip > 0.0) {
+                // Fully equipped: the game is not dropping this hand, so
+                // nothing is being held up any more.
+                self.lifting.store(false, Ordering::Relaxed);
+                break 'lift None;
+            }
+            if ride.is_boat() {
+                self.lifting.store(true, Ordering::Relaxed);
+            } else if !self.lifting.load(Ordering::Relaxed) {
+                break 'lift None;
+            }
+            let config = self.config();
+            // The original's `Services.CONFIG_HELPER.showHands()`.
+            if !self.show_hands(host, &config) {
+                break 'lift None;
+            }
+            // `BuiltInRegistries.ITEM.getKey` of the stack the hand shows: the
+            // original reads the held stack, and the game shows that one once
+            // the hand is down.
+            let item = match event.render.stack {
+                Some(stack) => stack.item().id(host),
+                None => logic::EMPTY_ITEM.to_owned(),
+            };
+            // Every case goes through the same decision: `whitelist_only` off
+            // lifts whatever the hand holds, an empty hand included; on, the
+            // list is the original's filter.
+            break 'lift logic::lift(
+                config.whitelist_only,
+                &config.whitelisted_items,
+                &item,
+                equip,
+            );
         };
-        // Every case goes through the same decision: `whitelist_only` off lifts
-        // whatever the hand holds, an empty hand included; on, the list is the
-        // original's filter.
-        if let Some(lift) = logic::lift(
-            config.whitelist_only,
-            &config.whitelisted_items,
-            &item,
-            equip,
-        ) {
+        self.diagnose(host, equip, &ride, lift);
+        if let Some(lift) = lift {
             event.render.translation[1] += lift;
         }
         Flow::Continue
@@ -229,6 +340,56 @@ mod tests {
         ] {
             assert!(!is_boat(id), "{id}");
         }
+    }
+
+    #[test]
+    fn a_boat_or_a_raft_is_the_only_ride_that_lifts_the_hand() {
+        let boat = Ride::Vehicle {
+            id: Some("minecraft:oak_boat".to_owned()),
+        };
+        let raft = Ride::Vehicle {
+            id: Some("minecraft:bamboo_chest_raft".to_owned()),
+        };
+        let cart = Ride::Vehicle {
+            id: Some("minecraft:minecart".to_owned()),
+        };
+        let unknown = Ride::Vehicle { id: None };
+        let on_foot = Ride::OnFoot;
+        let no_player = Ride::NoPlayer;
+        assert!(boat.is_boat());
+        assert!(raft.is_boat());
+        for other in [&cart, &unknown, &on_foot, &no_player] {
+            assert!(!other.is_boat(), "{}", other.describe());
+        }
+        // A ride change is a change of code, so the diagnostic writes a line.
+        let codes = [
+            no_player.code(),
+            on_foot.code(),
+            unknown.code(),
+            boat.code(),
+            cart.code(),
+        ];
+        for (i, a) in codes.iter().enumerate() {
+            for b in &codes[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(boat.describe(), "vehicle:minecraft:oak_boat");
+        assert_eq!(Ride::OnFoot.describe(), "on_foot");
+        assert_eq!(unknown.describe(), "vehicle:unknown");
+    }
+
+    #[test]
+    fn the_diagnostic_writes_one_line_a_ride_and_an_equip_value() {
+        let boat = Ride::Vehicle {
+            id: Some("minecraft:oak_boat".to_owned()),
+        };
+        assert_eq!(state_of(1.0, &boat), 100 | 3 << 32);
+        assert_eq!(state_of(1.004, &boat), state_of(1.0, &boat));
+        assert_ne!(state_of(1.0, &boat), state_of(0.0, &boat));
+        assert_ne!(state_of(1.0, &boat), state_of(1.0, &Ride::OnFoot));
+        assert_eq!(state_of(f32::NAN, &boat), state_of(0.0, &boat));
+        assert_eq!(state_of(f32::INFINITY, &boat), u64::MAX | 3 << 32);
     }
 
     #[test]

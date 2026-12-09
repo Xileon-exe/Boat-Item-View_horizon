@@ -41,6 +41,24 @@ are listed one row at a time in [PARITY.md](PARITY.md).
 This is a client mod. It changes nothing on a server, and a server without it
 works the same.
 
+### If the item still drops out of view
+
+The mod writes `horizon-mod-data/boatiview/render_hand.txt` in the game
+folder. It holds the last states `render_hand` saw, one line a second at most
+and only when something changes:
+
+```
+41s equip=1.00 ride=vehicle:minecraft:oak_boat lift=0.60
+```
+
+- `equip` is how far the game dropped the hand: `0.00` when it is in place.
+- `ride` is `no_local_player`, `on_foot` or `vehicle:<id>`.
+- `lift` is what the mod added back, `none` when nothing was added.
+
+The file holds the last 24 lines and is rewritten, so it cannot grow. A row
+`equip=1.00 ride=vehicle:minecraft:oak_boat` with `lift=none` means the mod
+saw the boat and the dropped hand but was told to leave the hand alone.
+
 ## Settings
 
 `show_hands` is on the mod's page in **Options > Mods** (the **Config**
