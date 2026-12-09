@@ -1,0 +1,13 @@
+{
+  "boatiview.configuration.client": "Boat Item View Client",
+  "boatiview.configuration.section.boatiview.client.toml": "Client settings",
+  "boatiview.configuration.section.boatiview.client.toml.title": "Client settings",
+  "boatiview.configuration.show_hands": "在移动的船中渲染手持物品",
+  "boatiview.configuration.show_hands.tooltip": "切换船移动时是否渲染手中的物品",
+  "boatiview.configuration.title": "划船物品显示",
+  "boatiview.configuration.whitelisted_items": "在移动的船中渲染的物品",
+  "boatiview.configuration.whitelisted_items.tooltip": "船移动时保留在手中的物品。「modid:*」表示某个模组的全部物品，「*」表示全部物品。",
+  "text.autoconfig.boatiview.option.clientConfig.show_hands": "在移动的船中渲染手持物品",
+  "text.autoconfig.boatiview.option.clientConfig.whitelisted_items": "在移动的船中渲染的物品",
+  "text.autoconfig.boatiview.title": "划船物品显示"
+}
