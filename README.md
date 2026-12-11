@@ -41,6 +41,24 @@ are listed one row at a time in [PARITY.md](PARITY.md).
 This is a client mod. It changes nothing on a server, and a server without it
 works the same.
 
+### If the item still drops out of view
+
+The mod writes `horizon-mod-data/boatiview/render_hand.txt` in the game
+folder. It holds the last states `render_hand` saw, one line a second at most
+and only when something changes:
+
+```
+41s equip=1.00 ride=vehicle:minecraft:oak_boat lift=0.60
+```
+
+- `equip` is how far the game dropped the hand: `0.00` when it is in place.
+- `ride` is `no_local_player`, `on_foot` or `vehicle:<id>`.
+- `lift` is what the mod added back, `none` when nothing was added.
+
+The file holds the last 24 lines and is rewritten, so it cannot grow. A row
+`equip=1.00 ride=vehicle:minecraft:oak_boat` with `lift=none` means the mod
+saw the boat and the dropped hand but was told to leave the hand alone.
+
 ## Settings
 
 `show_hands` is on the mod's page in **Options > Mods** (the **Config**
@@ -90,6 +108,24 @@ cargo test                                                 # the original's deci
 `Cargo.toml` names the API by path (`.horizon/sdk/api/crates/horizon-mod-api`),
 the only form the tool takes; the build packs
 `target/horizon-mod/boatiview.hmod`, with `icon.png` beside the manifest.
+
+0.1.4 is pinned to build `11cd443`, for which no SDK release is published, so
+`cargo horizon-mod build --wasm` in this folder stops on the missing release.
+For that build only, build the same sources from inside a Horizon checkout of
+`11cd4438f756aa5ed1fb90802dfde0cf7a9e38be`, with `horizon-mod-api` pointing at
+its `crates/horizon-mod-api`: the tool then uses the checkout's own API, and
+the resulting `.hmod` is the one published. `cargo horizon-mod check` reads
+the package back either way.
+
+## Changelog
+
+**0.1.4** — rebuild for Horizon Nightly 2026-12-06 (`11cd443`). The game
+changed its backend interfaces, so 0.1.3 no longer loads. The code, the
+settings, the languages and the behaviour are the same as 0.1.3; the hand
+lift is not changed.
+
+**0.1.3** — the lift no longer reads a movement key, reads the local player
+first, and writes `horizon-mod-data/boatiview/render_hand.txt` for diagnosis.
 
 ## Licence
 
