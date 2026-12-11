@@ -53,3 +53,8 @@ rowing. Its guard read a movement key, the camera entity and the vehicle in
 one chain and returned silently when one answered nothing, so any of the three
 could stop it. 0.1.3 drops the key read, reads the local player first, and
 leaves the same file above so the running game says which condition holds.
+
+0.1.4 is a rebuild of 0.1.3 against Horizon build `11cd443` (Nightly
+2026-12-06), whose backend interfaces changed. The code and the behaviour are
+the same: the lift is not fixed, and rows 1–3 still need a boat, an item and an
+eye.
