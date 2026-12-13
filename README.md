@@ -143,7 +143,7 @@ under the same licence. If you redistribute a modified `.hmod`, publish the
 source of your change as well.
 
 Credits are in [NOTICE.md](NOTICE.md): 50ap5ud5 wrote the original mod,
-Treblero had the idea, and Léo (Xileon-exe) made this port.
+Treblero had the idea, and Xileon-exe made this port.
 
 ## 0.1.6: one decision every 100 ms
 

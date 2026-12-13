@@ -23,7 +23,7 @@ reused under the same LGPL-3.0-only licence.
 ## This port
 
 - **Boat Item View for Horizon** — <https://github.com/Xileon-exe/Boat-Item-View_horizon>
-- Author: **Léo (Xileon-exe)**
+- Author: **Xileon-exe**
 - Credits: **50ap5ud5**, author of the original Boat Item View; **Treblero**,
   for the original idea.
 - Version: **0.1.4**

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.99"
 description = "View your held items whilst you sit in a moving boat!"
 license = "LGPL-3.0-only"
-authors = ["Léo (Xileon-exe)"]
+authors = ["Xileon-exe", "50ap5ud5"]
 publish = false
 
 # This crate is its own workspace, so Cargo never joins a game checkout the
