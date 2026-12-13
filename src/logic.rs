@@ -92,12 +92,17 @@ pub fn whitelisted<S: AsRef<str>>(entries: &[S], item: &str) -> bool {
     false
 }
 
-/// The hand's lift back to its fully-equipped place, or `None` when the hand
-/// stays dropped.
+/// How far a hand is lifted, as a share of the renderer's own equip
+/// displacement (`HandRender::equip`), or `None` when the hand stays dropped.
 ///
-/// `equip` is `HandRender::equip`: the inverse equip height including the
-/// item's swap animation scale, which is what the renderer displaces the hand
-/// by. `item` is the stack the hand shows (`EMPTY_ITEM` for an empty hand).
+/// `item` is the stack the hand shows (`EMPTY_ITEM` for an empty hand).
+///
+/// The share, not the lift itself, is the answer: `equip` is interpolated by
+/// the game for every frame (`HandHeights::interpolated`), so multiplying the
+/// share by the frame's own `equip` follows the hand while the game raises or
+/// lowers it, with no step of its own. Reading `equip` a few times a second
+/// instead — the earlier shape of this port — held a stale lift for up to
+/// 100 ms and made the hand jump at the start and the end of the rowing.
 ///
 /// `whitelist_only` is the port's own switch on top of the original's
 /// `whitelisted_items`. Off — the default — the list is not a filter at all:
@@ -108,24 +113,57 @@ pub fn whitelisted<S: AsRef<str>>(entries: &[S], item: &str) -> bool {
 /// The list is tested here, in the decision, and never in the drawing path:
 /// every case — a listed item, an unlisted one, an item from a mod, an empty
 /// hand — leaves through this one function.
-pub fn lift<S: AsRef<str>>(
+pub fn lift_factor<S: AsRef<str>>(
     whitelist_only: bool,
     entries: &[S],
     item: &str,
-    equip: f32,
 ) -> Option<f32> {
-    if !equip.is_finite() || equip <= 0.0 {
-        return None;
-    }
     if whitelist_only && (entries.is_empty() || !whitelisted(entries, item)) {
         return None;
     }
-    let factor = if item == MAP_ITEM {
+    Some(if item == MAP_ITEM {
         MAP_EQUIP_LIFT
     } else {
         ITEM_EQUIP_LIFT
-    };
-    Some(equip * factor)
+    })
+}
+
+/// One tick of the game's 20, in milliseconds.
+pub const TICK_MILLIS: u64 = 50;
+
+/// How long the item-change dip lasts: the game's `HandHeights::tick` lowers a
+/// changed hand by 0.4 a tick for three ticks, then raises it by 0.4 a tick.
+pub const SWAP_TICKS: u64 = 6;
+
+/// The height the game's `HandHeights::tick` gives a hand that just changed its
+/// item, `step` ticks in: `1.0` is fully equipped, `0.0` fully dropped.
+fn swap_height(step: u64) -> f32 {
+    match step {
+        0 => 1.0,
+        1 => 0.6,
+        2 => 0.2,
+        3 => 0.0,
+        4 => 0.4,
+        5 => 0.8,
+        _ => 1.0,
+    }
+}
+
+/// The dip a hand takes when its item changes, in blocks, `elapsed`
+/// milliseconds after the change: the game's own drop and rise, as
+/// `equip_displacement` turns it into a displacement (`(1 - height) * 0.6`).
+///
+/// The busy hand never gets this dip — `HandHeights::tick` ignores the item
+/// change while the hands are busy — so the port replays it on the lifted
+/// hand, and an item change in a boat animates as it does on foot. It starts
+/// and ends at `0`, so it adds nothing once it is over, and a hand that never
+/// changed its item never dips.
+pub fn swap_dip(elapsed: u64) -> f32 {
+    let step = elapsed / TICK_MILLIS;
+    if step >= SWAP_TICKS {
+        return 0.0;
+    }
+    (1.0 - swap_height(step)) * ITEM_EQUIP_LIFT
 }
 
 /// The namespace of an identifier, `minecraft` for a bare path.
@@ -212,24 +250,41 @@ mod tests {
         assert!(!whitelisted(&list, "minecraft:potato"));
     }
 
-    /// `showHandItem`: a match lifts the hand by what the renderer dropped it,
-    /// and only while it is dropped (the game's own tick, which the original
-    /// piggy-backs on, only runs while the hands are busy).
+    /// `showHandItem`: a match names the renderer's own movement as the lift,
+    /// so the hand follows `equip` frame by frame instead of stepping.
     #[test]
     fn the_lift_is_the_renderers_own_displacement() {
         let entries = ["minecraft:filled_map"];
-        assert_eq!(
-            lift(true, &entries, "minecraft:filled_map", 1.0),
-            Some(MAP_EQUIP_LIFT)
-        );
-        assert_eq!(
-            lift(true, &entries, "minecraft:filled_map", 0.4),
-            Some(0.4 * MAP_EQUIP_LIFT)
-        );
-        assert_eq!(lift(true, &entries, "minecraft:filled_map", 0.0), None);
-        assert_eq!(lift(true, &entries, "minecraft:carrot", 1.0), None);
-        assert_eq!(lift::<&str>(true, &[], "minecraft:filled_map", 1.0), None);
-        assert_eq!(lift(true, &entries, "minecraft:filled_map", f32::NAN), None);
+        let factor = lift_factor(true, &entries, "minecraft:filled_map");
+        assert_eq!(factor, Some(MAP_EQUIP_LIFT));
+        // The same share of whatever the game dropped the hand by this frame.
+        for equip in [0.1, 0.4, 0.75, 1.0] {
+            let lift = factor.unwrap() * equip;
+            assert!((lift - equip * MAP_EQUIP_LIFT).abs() < 1e-6, "{equip}");
+        }
+        assert_eq!(lift_factor(true, &entries, "minecraft:carrot"), None);
+        assert_eq!(lift_factor::<&str>(true, &[], "minecraft:filled_map"), None);
+    }
+
+    /// The dip of an item change replays the game's own: no dip at the moment
+    /// of the change or after six ticks, the deepest at three ticks, and the
+    /// same values `HandHeights::tick` gives.
+    #[test]
+    fn an_item_change_dips_the_hand_as_on_foot() {
+        assert_eq!(swap_dip(0), 0.0);
+        let depths: Vec<f32> = (0..SWAP_TICKS)
+            .map(|step| swap_dip(step * TICK_MILLIS))
+            .collect();
+        for (step, depth) in depths.iter().enumerate() {
+            let expected = (1.0 - [1.0, 0.6, 0.2, 0.0, 0.4, 0.8][step]) * ITEM_EQUIP_LIFT;
+            assert!((depth - expected).abs() < 1e-6, "step {step}: {depth}");
+        }
+        assert_eq!(depths[0], 0.0);
+        assert_eq!(depths[3], ITEM_EQUIP_LIFT, "fully down three ticks in");
+        assert_eq!(swap_dip(SWAP_TICKS * TICK_MILLIS), 0.0);
+        assert_eq!(swap_dip(10_000), 0.0);
+        // Inside a tick the dip holds the tick's own value: no step between frames.
+        assert_eq!(swap_dip(TICK_MILLIS + TICK_MILLIS - 1), depths[1]);
     }
 
     /// Everything but a map uses the item and arm factor.
@@ -237,12 +292,12 @@ mod tests {
     fn items_and_bare_arms_use_the_item_factor() {
         let entries = ["*"];
         assert_eq!(
-            lift(true, &entries, "minecraft:carrot", 1.0),
+            lift_factor(true, &entries, "minecraft:carrot"),
             Some(ITEM_EQUIP_LIFT)
         );
-        assert_eq!(lift(true, &entries, EMPTY_ITEM, 1.0), Some(ITEM_EQUIP_LIFT));
+        assert_eq!(lift_factor(true, &entries, EMPTY_ITEM), Some(ITEM_EQUIP_LIFT));
         assert_eq!(
-            lift(true, &entries, "minecraft:filled_map", 1.0),
+            lift_factor(true, &entries, "minecraft:filled_map"),
             Some(MAP_EQUIP_LIFT)
         );
     }
@@ -266,16 +321,13 @@ mod tests {
             } else {
                 ITEM_EQUIP_LIFT
             };
-            assert_eq!(lift(false, &entries, item, 1.0), Some(expected), "{item}");
+            assert_eq!(lift_factor(false, &entries, item), Some(expected), "{item}");
         }
         // Even an empty list keeps every hand: nothing is being filtered.
         assert_eq!(
-            lift::<&str>(false, &[], "minecraft:carrot", 1.0),
+            lift_factor::<&str>(false, &[], "minecraft:carrot"),
             Some(ITEM_EQUIP_LIFT)
         );
-        // The renderer's own numbers still decide whether a hand is dropped.
-        assert_eq!(lift(false, &entries, "minecraft:carrot", 0.0), None);
-        assert_eq!(lift(false, &entries, "minecraft:carrot", f32::NAN), None);
     }
 
     /// `whitelist_only = true`: the original's behaviour, one case for one,
@@ -284,25 +336,25 @@ mod tests {
     fn the_list_filters_the_hand_when_it_is_switched_on() {
         let entries = DEFAULT_WHITELISTED_ITEMS;
         assert_eq!(
-            lift(true, &entries, "minecraft:filled_map", 1.0),
+            lift_factor(true, &entries, "minecraft:filled_map"),
             Some(MAP_EQUIP_LIFT)
         );
-        assert_eq!(lift(true, &entries, "minecraft:carrot", 1.0), None);
-        assert_eq!(lift(true, &entries, EMPTY_ITEM, 1.0), None);
-        assert_eq!(lift(true, &entries, "some_mod:thing", 1.0), None);
+        assert_eq!(lift_factor(true, &entries, "minecraft:carrot"), None);
+        assert_eq!(lift_factor(true, &entries, EMPTY_ITEM), None);
+        assert_eq!(lift_factor(true, &entries, "some_mod:thing"), None);
         let custom = ["minecraft:carrot", "some_mod:*"];
         assert_eq!(
-            lift(true, &custom, "minecraft:carrot", 1.0),
+            lift_factor(true, &custom, "minecraft:carrot"),
             Some(ITEM_EQUIP_LIFT)
         );
         assert_eq!(
-            lift(true, &custom, "some_mod:thing", 0.5),
-            Some(0.5 * ITEM_EQUIP_LIFT)
+            lift_factor(true, &custom, "some_mod:thing"),
+            Some(ITEM_EQUIP_LIFT)
         );
-        assert_eq!(lift(true, &custom, EMPTY_ITEM, 1.0), None);
+        assert_eq!(lift_factor(true, &custom, EMPTY_ITEM), None);
         // `*` keeps the empty hand too, as in the original.
         assert_eq!(
-            lift(true, &["*"], EMPTY_ITEM, 1.0),
+            lift_factor(true, &["*"], EMPTY_ITEM),
             Some(ITEM_EQUIP_LIFT)
         );
     }

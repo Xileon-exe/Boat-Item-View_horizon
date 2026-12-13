@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mod_api::{
     self, ClientHost, Config, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigPath,
-    ConfigReloadingEvent, Flow, Hooks, HostSide, ItemStack, RegisterConfigsEvent, Registrar,
-    RegistrationContext, RenderHandEvent, SettingSpec,
+    ConfigReloadingEvent, Flow, Hand, Hooks, HostSide, ItemKey, ItemStack, RegisterConfigsEvent,
+    Registrar, RegistrationContext, RenderHandEvent, SettingSpec,
 };
 
 use crate::config::{self, ClientConfig};
@@ -50,13 +50,57 @@ const DIAG_EVERY: u64 = 10;
 /// the held item change far slower than a frame.
 const DECISION_MILLIS: u64 = 100;
 
-/// One `render_hand` decision, reused until it is `DECISION_MILLIS` old.
+/// One hand's `render_hand` decision, reused until it is `DECISION_MILLIS` old.
 #[derive(Clone, Copy)]
 struct Decision {
     /// When it was made, in `ClientHost::millis`.
     at: u64,
-    /// The lift it applies, none for no lift.
-    lift: Option<f32>,
+    /// The share of the frame's own equip displacement the hand is lifted by, none for no lift.
+    /// The share, not the lift: the game interpolates `equip` for every frame, so the lift itself
+    /// stays smooth while this decision is reused.
+    factor: Option<f32>,
+}
+
+/// The stack each hand shows, and when it changed last: what the item-change dip is timed from.
+///
+/// The stack's `ItemKey` is a number, not a name, so reading it every frame costs no host call.
+#[derive(Clone, Copy, Default)]
+struct Swaps {
+    item: [Option<ItemKey>; 2],
+    changed_at: [Option<u64>; 2],
+    seen: [bool; 2],
+}
+
+/// A hand's place in `Swaps`' two entries.
+fn hand_index(hand: Hand) -> usize {
+    if hand == Hand::Main { 0 } else { 1 }
+}
+
+impl Swaps {
+    /// Records `item` as the stack `hand` shows now; true when the hand already showed another
+    /// one, which starts its item-change dip. A hand seen for the first time records its stack
+    /// without a dip.
+    fn note(&mut self, now: u64, hand: Hand, item: Option<ItemKey>) -> bool {
+        let index = hand_index(hand);
+        if self.seen[index] && self.item[index] == item {
+            return false;
+        }
+        let first = !self.seen[index];
+        self.seen[index] = true;
+        self.item[index] = item;
+        self.changed_at[index] = Some(now);
+        !first
+    }
+
+    /// The dip `hand` takes now, in blocks: none before its first stack and none once the dip is
+    /// over.
+    fn dip(&self, now: u64, hand: Hand) -> f32 {
+        let index = hand_index(hand);
+        if !self.seen[index] {
+            return 0.0;
+        }
+        self.changed_at[index].map_or(0.0, |at| logic::swap_dip(now.saturating_sub(at)))
+    }
 }
 
 /// The player's ride, as `render_hand`'s guard reads it.
@@ -132,9 +176,12 @@ pub struct Mod {
     seeded: AtomicBool,
     /// The diagnostic file's last lines: which conditions `render_hand` saw.
     diagnostics: Mutex<Diagnostics>,
-    /// The last decision, so the heavy reads run a few times a second, not every hand of every
-    /// frame.
-    decision: Mutex<Option<Decision>>,
+    /// Each hand's last decision, so the heavy reads run a few times a second, not every hand of
+    /// every frame. One per hand: a map is lifted by 1.2 and everything else by 0.6, and the two
+    /// hands can hold different things.
+    decisions: Mutex<[Option<Decision>; 2]>,
+    /// The stack each hand shows, for the item-change dip.
+    swaps: Mutex<Swaps>,
 }
 
 impl Default for Mod {
@@ -144,7 +191,8 @@ impl Default for Mod {
             lifting: AtomicBool::new(false),
             seeded: AtomicBool::new(false),
             diagnostics: Mutex::new(Diagnostics::default()),
-            decision: Mutex::new(None),
+            decisions: Mutex::new([None, None]),
+            swaps: Mutex::new(Swaps::default()),
         }
     }
 }
@@ -315,29 +363,54 @@ impl Hooks for Mod {
 
     fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
         let now = host.millis();
-        let held = *self.decision.lock().unwrap_or_else(|e| e.into_inner());
-        let lift = match held {
-            Some(decision) if now.saturating_sub(decision.at) < DECISION_MILLIS => decision.lift,
+        let hand = event.render.hand;
+        let index = hand_index(hand);
+        let equip = event.render.equip;
+
+        // A new stack in this hand dips the hand, and the decision below reads the new item at
+        // once instead of holding the old one's share.
+        let swapped = self
+            .swaps
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .note(now, hand, event.render.stack.map(|stack| stack.item()));
+
+        let held = self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index];
+        let factor = match held {
+            Some(decision) if !swapped && now.saturating_sub(decision.at) < DECISION_MILLIS => {
+                decision.factor
+            }
             _ => {
-                let lift = self.decide(host, event.render.equip, event.render.stack);
-                *self.decision.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(Decision { at: now, lift });
-                lift
+                let factor = self.decide(host, equip, event.render.stack);
+                self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index] =
+                    Some(Decision { at: now, factor });
+                factor
             }
         };
-        if let Some(lift) = lift {
-            event.render.translation[1] += lift;
+
+        if let Some(factor) = factor {
+            // The game's displacement for this frame, undone: the hand sits where a fully
+            // equipped one does, and follows the game's own interpolation while it moves.
+            event.render.translation[1] += equip * factor;
+            // The item change the busy hand never animates: the game's drop and rise.
+            let dip = self
+                .swaps
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .dip(now, hand);
+            event.render.translation[1] -= dip;
         }
         Flow::Continue
     }
 }
 
 impl Mod {
-    /// The whole decision: the ride, the config, the held item and the lift, plus the diagnostic
-    /// line. Only `render_hand`'s slow path, at most once every `DECISION_MILLIS`.
+    /// The whole decision: the ride, the config, the held item and the share of the equip
+    /// displacement to undo, plus the diagnostic line. Only `render_hand`'s slow path, at most
+    /// once every `DECISION_MILLIS`.
     fn decide(&self, host: &dyn ClientHost, equip: f32, stack: Option<&ItemStack>) -> Option<f32> {
         let ride = ride(host);
-        let lift = 'lift: {
+        let factor = 'lift: {
             if !(equip > 0.0) {
                 // Fully equipped: the game is not dropping this hand, so
                 // nothing is being held up any more.
@@ -364,15 +437,14 @@ impl Mod {
             // Every case goes through the same decision: `whitelist_only` off
             // lifts whatever the hand holds, an empty hand included; on, the
             // list is the original's filter.
-            break 'lift logic::lift(
+            break 'lift logic::lift_factor(
                 config.whitelist_only,
                 &config.whitelisted_items,
                 &item,
-                equip,
             );
         };
-        self.diagnose(host, equip, &ride, lift);
-        lift
+        self.diagnose(host, equip, &ride, factor.map(|share| share * equip));
+        factor
     }
 }
 
