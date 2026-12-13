@@ -119,6 +119,12 @@ the package back either way.
 
 ## Changelog
 
+**0.1.5** — the hand is lifted whenever the player rides, even when the game cannot name the
+vehicle: both the local player and the camera entity are asked for a ride, and an unreadable
+vehicle kind counts as a boat. The diagnostic still writes
+`horizon-mod-data/boatiview/render_hand.txt`, now `vehicle:unknown` for such a ride. Rebuilt for
+`11cd443`.
+
 **0.1.4** — rebuild for Horizon Nightly 2026-12-06 (`11cd443`). The game
 changed its backend interfaces, so 0.1.3 no longer loads. The code, the
 settings, the languages and the behaviour are the same as 0.1.3; the hand

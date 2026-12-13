@@ -1,6 +1,6 @@
 id = "boatiview"
 name = "Boat Item View"
-version = "0.1.4"
+version = "0.1.5"
 description = "View your held items whilst you sit in a moving boat!"
 authors = ["Léo (Xileon-exe)"]
 license = "LGPL-3.0-only"
@@ -13,5 +13,5 @@ side = "client"
 capabilities = ["registries"]
 
 [wasm]
-sha512 = "473999edec1f33c27c1da82fff166b6324f64969d259ff6efdce853e162bf94d9d8b4b877bd15cad405b6dd69e80fa81a178bcfe53ee99580052c170391e5280"
+sha512 = "7b03e1fb9c0890a5a6c19c9e16524ce4d02ecdbaf1aef7df2fe056656f2f0fe3b1f5100553a4d49972033917ede45b087d5a4e61044a8322b10df5ec1e26f430"
 toolchain = "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"

@@ -58,8 +58,16 @@ enum Ride {
 impl Ride {
     /// Whether this is a boat or a raft: the vehicle the original's
     /// `isHandsBusy` needs, and the one guard the lift keeps.
+    ///
+    /// A vehicle whose kind this build cannot name counts too: while riding, the
+    /// hand is the game's dropped one, and leaving it down is the bug this mod
+    /// exists to fix. The diagnostic names the ride (`vehicle:unknown`), so a
+    /// wrong guess is visible.
     fn is_boat(&self) -> bool {
-        matches!(self, Ride::Vehicle { id: Some(id) } if is_boat(id))
+        match self {
+            Ride::Vehicle { id } => id.as_deref().is_none_or(is_boat),
+            _ => false,
+        }
     }
 
     /// A number for the diagnostic's change test: a line is written when this
@@ -68,7 +76,8 @@ impl Ride {
         match self {
             Ride::NoPlayer => 0,
             Ride::OnFoot => 1,
-            Ride::Vehicle { id: None } => 2,
+            // An unknown ride lifts now, so it shares the boat's code.
+            Ride::Vehicle { id: None } => 3,
             Ride::Vehicle { id: Some(id) } if is_boat(id) => 3,
             Ride::Vehicle { id: Some(_) } => 4,
         }
@@ -226,18 +235,28 @@ fn state_of(equip: f32, ride: &Ride) -> u64 {
 /// `hands_busy` does not need one and a mapping that answers nothing must not
 /// stop the lift.
 fn ride(host: &dyn ClientHost) -> Ride {
-    let Some(player) = host
-        .local_player()
-        .map(|player| player.entity())
-        .or_else(|| host.camera_entity())
-    else {
-        return Ride::NoPlayer;
-    };
-    let Some(vehicle) = player.vehicle(host) else {
-        return Ride::OnFoot;
-    };
-    Ride::Vehicle {
-        id: vehicle.kind(host).map(|kind| kind.id(host)),
+    // Both views of the player are asked, not only the first that answers: the
+    // local player has no vehicle while its camera entity, the same player in
+    // first person, is the boat's passenger. A ride found on either wins.
+    let mut player_seen = false;
+    for player in [
+        host.local_player().map(|player| player.entity()),
+        host.camera_entity(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        player_seen = true;
+        if let Some(vehicle) = player.vehicle(host) {
+            return Ride::Vehicle {
+                id: vehicle.kind(host).map(|kind| kind.id(host)),
+            };
+        }
+    }
+    if player_seen {
+        Ride::OnFoot
+    } else {
+        Ride::NoPlayer
     }
 }
 
@@ -358,14 +377,14 @@ mod tests {
         let no_player = Ride::NoPlayer;
         assert!(boat.is_boat());
         assert!(raft.is_boat());
-        for other in [&cart, &unknown, &on_foot, &no_player] {
+        assert!(unknown.is_boat(), "an unreadable ride keeps the hand up");
+        for other in [&cart, &on_foot, &no_player] {
             assert!(!other.is_boat(), "{}", other.describe());
         }
         // A ride change is a change of code, so the diagnostic writes a line.
         let codes = [
             no_player.code(),
             on_foot.code(),
-            unknown.code(),
             boat.code(),
             cart.code(),
         ];
