@@ -233,7 +233,10 @@ impl Mod {
         diagnostics.lines.drain(..extra);
         let mut text = diagnostics.lines.join("\n");
         text.push('\n');
-        let _ = host.data_files().write(&path, text.as_bytes());
+        // The lines stay in memory: writing the file from a render hook costs more than the
+        // 100 ms epoch budget can spare on a slow disk, and that write stopped the mod's group.
+        // `render_hand.txt` from an older build is left as it was.
+        let _ = (path, text);
         diagnostics.written = Some((second, state_of(equip, ride)));
     }
 }

@@ -152,3 +152,18 @@ kind, the config and the held item — were too much work for the runtime's 100 
 slow CPU: the game stopped the mod's group in a boat (`epoch deadline ... about 100 ms`). The whole
 decision is now made at most once every 100 ms and reused in between, so a frame only reads the
 clock. The lift itself is unchanged, and the diagnostic file records the same states.
+
+## The mod list's name and description
+
+Horizon's Mods screen reads `name` and `description` from the manifest as plain text: a value that
+looks like a translation key is shown as that key (tested in game), and the manifest has no field
+for a per-locale name or description. This mod's entry in that list therefore stays in the
+manifest's language whatever the game language; its settings screen and its own GUI follow the game
+language through `assets/<id>/lang/`, which is where its 24 locales live.
+
+## 0.1.7: no file writes in the render hook
+
+The 100 ms cache left one disk write a second in the hook that draws the hands, and on this
+machine that write alone ran past the runtime's epoch budget: the game stopped the mod's group
+again (`epoch deadline ... about 100 ms`). The diagnostic lines now stay in memory and the file is
+no longer written; `render_hand.txt` from an older build is left as it was. The lift is unchanged.
