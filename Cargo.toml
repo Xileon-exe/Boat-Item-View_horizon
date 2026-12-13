@@ -1,6 +1,6 @@
 [package]
 name = "boatiview"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 rust-version = "1.99"
 description = "View your held items whilst you sit in a moving boat!"

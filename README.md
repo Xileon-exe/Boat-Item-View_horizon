@@ -144,3 +144,11 @@ source of your change as well.
 
 Credits are in [NOTICE.md](NOTICE.md): 50ap5ud5 wrote the original mod,
 Treblero had the idea, and Léo (Xileon-exe) made this port.
+
+## 0.1.6: one decision every 100 ms
+
+`render_hand` runs for both hands of every frame, and its reads — the player's ride, the vehicle's
+kind, the config and the held item — were too much work for the runtime's 100 ms epoch budget on a
+slow CPU: the game stopped the mod's group in a boat (`epoch deadline ... about 100 ms`). The whole
+decision is now made at most once every 100 ms and reused in between, so a frame only reads the
+clock. The lift itself is unchanged, and the diagnostic file records the same states.

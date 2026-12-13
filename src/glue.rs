@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mod_api::{
     self, ClientHost, Config, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigPath,
-    ConfigReloadingEvent, Flow, Hooks, HostSide, RegisterConfigsEvent, Registrar,
+    ConfigReloadingEvent, Flow, Hooks, HostSide, ItemStack, RegisterConfigsEvent, Registrar,
     RegistrationContext, RenderHandEvent, SettingSpec,
 };
 
@@ -43,6 +43,21 @@ const DIAG_LINES: usize = 24;
 
 /// How often a steady state is written again, in seconds.
 const DIAG_EVERY: u64 = 10;
+
+/// How long one decision stands, in milliseconds: about two ticks. The reads behind it — the
+/// player's ride, its vehicle's kind, the config and the held item — cost more than the hook's
+/// 100 ms epoch budget can spare when they run for both hands of every frame, and the ride and
+/// the held item change far slower than a frame.
+const DECISION_MILLIS: u64 = 100;
+
+/// One `render_hand` decision, reused until it is `DECISION_MILLIS` old.
+#[derive(Clone, Copy)]
+struct Decision {
+    /// When it was made, in `ClientHost::millis`.
+    at: u64,
+    /// The lift it applies, none for no lift.
+    lift: Option<f32>,
+}
 
 /// The player's ride, as `render_hand`'s guard reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +132,9 @@ pub struct Mod {
     seeded: AtomicBool,
     /// The diagnostic file's last lines: which conditions `render_hand` saw.
     diagnostics: Mutex<Diagnostics>,
+    /// The last decision, so the heavy reads run a few times a second, not every hand of every
+    /// frame.
+    decision: Mutex<Option<Decision>>,
 }
 
 impl Default for Mod {
@@ -126,6 +144,7 @@ impl Default for Mod {
             lifting: AtomicBool::new(false),
             seeded: AtomicBool::new(false),
             diagnostics: Mutex::new(Diagnostics::default()),
+            decision: Mutex::new(None),
         }
     }
 }
@@ -292,7 +311,28 @@ impl Hooks for Mod {
     }
 
     fn render_hand(&self, host: &dyn ClientHost, event: &mut RenderHandEvent<'_, '_>) -> Flow {
-        let equip = event.render.equip;
+        let now = host.millis();
+        let held = *self.decision.lock().unwrap_or_else(|e| e.into_inner());
+        let lift = match held {
+            Some(decision) if now.saturating_sub(decision.at) < DECISION_MILLIS => decision.lift,
+            _ => {
+                let lift = self.decide(host, event.render.equip, event.render.stack);
+                *self.decision.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Decision { at: now, lift });
+                lift
+            }
+        };
+        if let Some(lift) = lift {
+            event.render.translation[1] += lift;
+        }
+        Flow::Continue
+    }
+}
+
+impl Mod {
+    /// The whole decision: the ride, the config, the held item and the lift, plus the diagnostic
+    /// line. Only `render_hand`'s slow path, at most once every `DECISION_MILLIS`.
+    fn decide(&self, host: &dyn ClientHost, equip: f32, stack: Option<&ItemStack>) -> Option<f32> {
         let ride = ride(host);
         let lift = 'lift: {
             if !(equip > 0.0) {
@@ -314,7 +354,7 @@ impl Hooks for Mod {
             // `BuiltInRegistries.ITEM.getKey` of the stack the hand shows: the
             // original reads the held stack, and the game shows that one once
             // the hand is down.
-            let item = match event.render.stack {
+            let item = match stack {
                 Some(stack) => stack.item().id(host),
                 None => logic::EMPTY_ITEM.to_owned(),
             };
@@ -329,10 +369,7 @@ impl Hooks for Mod {
             );
         };
         self.diagnose(host, equip, &ride, lift);
-        if let Some(lift) = lift {
-            event.render.translation[1] += lift;
-        }
-        Flow::Continue
+        lift
     }
 }
 
