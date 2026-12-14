@@ -119,6 +119,13 @@ the package back either way.
 
 ## Changelog
 
+**0.1.9** — the item change animates again. 0.1.8 removed the 0.1 s preview and the animation
+with it: the hand stayed still when the stack changed. The hand now gives up `logic::swap_dip` of
+the lift for a few ticks, the renderer's own dip and rise (the hand starts at 0.6 of its height and
+climbs by a 0.4 lerp a tick), so the new item drops and rises at once, with no delay. Only a real
+stack change starts it: the start and the end of the rowing are untouched, as in 0.1.8. Rebuilt for
+`7ec3f5b` (Nightly 2026-12-13).
+
 **0.1.5** — the hand is lifted whenever the player rides, even when the game cannot name the
 vehicle: both the local player and the camera entity are asked for a ride, and an unreadable
 vehicle kind counts as a boat. The diagnostic still writes

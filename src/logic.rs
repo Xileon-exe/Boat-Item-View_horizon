@@ -52,6 +52,30 @@ pub const ITEM_EQUIP_LIFT: f32 = 0.6;
 /// `two_handed_map_base` translate by `equip * -1.2`.
 pub const MAP_EQUIP_LIFT: f32 = 1.2;
 
+/// The dip of the game's own item change, as a share of the hand's equip
+/// displacement. A fully equipped hand whose stack changes drops to 0.6 of its
+/// height on that tick, then rises by a 0.4 lerp a tick, so the share it is
+/// missing is `0.4 * 0.6^ticks`.
+pub const SWAP_DIP: f32 = 0.4;
+
+/// One tick of the game's hand-height interpolation, in milliseconds.
+pub const SWAP_TICK_MILLIS: f32 = 50.0;
+
+/// A dip under this share cannot be seen: the item change is over.
+pub const SWAP_DIP_MIN: f32 = 0.01;
+
+/// The share of the lift a hand gives up `millis` after its stack changed: the
+/// game's own dip and rise, played while the hand is held up in a boat.
+///
+/// The curve is the game's: `ItemInHandRenderer` starts the hand at 0.6 of its
+/// height on the change and raises it by 0.4 a tick. Here the same numbers run
+/// on the frame clock instead of the tick clock, so the dip stays smooth at any
+/// frame rate and ends on its own inside eight ticks.
+pub fn swap_dip(millis: u64) -> f32 {
+    let dip = SWAP_DIP * 0.6_f32.powf(millis as f32 / SWAP_TICK_MILLIS);
+    if dip < SWAP_DIP_MIN { 0.0 } else { dip }
+}
+
 /// `ClientHandler.modifyHandRender`'s list test: whether `item` is one the
 /// settings keep in hand.
 ///
@@ -158,6 +182,25 @@ mod tests {
 
     /// The original's default list keeps a filled map and drops everything
     /// else, an empty hand included.
+    /// The item-change dip starts at the game's own 0.6 height, falls a 0.6
+    /// share a tick and ends inside eight ticks.
+    #[test]
+    fn the_item_change_dips_the_hand_like_the_game() {
+        assert!((swap_dip(0) - 0.4).abs() < 1e-6);
+        assert!((swap_dip(50) - 0.24).abs() < 1e-6);
+        assert!((swap_dip(100) - 0.144).abs() < 1e-5);
+        assert!((swap_dip(150) - 0.0864).abs() < 1e-5);
+        let mut last = swap_dip(0);
+        for step in 1..=7 {
+            let dip = swap_dip(step * 50);
+            assert!(dip < last, "the dip rises at tick {step}");
+            last = dip;
+        }
+        assert!(swap_dip(350) < 0.02, "seven ticks is nearly the end");
+        assert_eq!(swap_dip(400), 0.0, "eight ticks is the end of the change");
+        assert_eq!(swap_dip(10_000), 0.0);
+    }
+
     #[test]
     fn the_default_list_keeps_only_the_filled_map() {
         let entries = DEFAULT_WHITELISTED_ITEMS;

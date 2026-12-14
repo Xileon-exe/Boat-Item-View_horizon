@@ -170,6 +170,9 @@ pub struct Mod {
     decisions: Mutex<[Option<Decision>; 2]>,
     /// The stack each hand shows: an item change drops its cached decision.
     held: Mutex<Held>,
+    /// When each hand last got a new stack, in `ClientHost::millis`: the game's
+    /// item-change dip is played from there while the hand is held up.
+    swaps: Mutex<[Option<u64>; 2]>,
 }
 
 impl Default for Mod {
@@ -181,6 +184,7 @@ impl Default for Mod {
             diagnostics: Mutex::new(Diagnostics::default()),
             decisions: Mutex::new([None, None]),
             held: Mutex::new(Held::default()),
+            swaps: Mutex::new([None, None]),
         }
     }
 }
@@ -387,18 +391,44 @@ impl Hooks for Mod {
             }
         };
 
+        // A new stack in this hand plays the game's own item change at once: the hand gives up
+        // a share of the lift for a few ticks, so the new item drops and rises as a fully
+        // equipped hand does. Nothing is delayed or held back, and the dip ends on its own.
+        let dip = self.swap_dip(index, swapped, now);
         if let Some(factor) = factor {
             // The game's displacement for this frame, undone: the hand sits where a fully
-            // equipped one does, and follows the game's own interpolation while it moves. An
-            // item change adds nothing of this mod's own: the new stack shows where the old one
-            // was, with no frozen image of it before an animation.
-            event.render.translation[1] += equip * factor;
+            // equipped one does, and follows the game's own interpolation while it moves.
+            event.render.translation[1] += equip * factor * (1.0 - dip);
         }
         Flow::Continue
     }
 }
 
 impl Mod {
+    /// Starts the item-change dip for `hand` on a stack change, and answers the share of the
+    /// lift the hand gives up on this frame.
+    ///
+    /// The game's own change is the dip: it is not a delay, nothing is frozen, and the curve is
+    /// the renderer's. Only a real stack change starts it, so the first and the last frame of
+    /// the rowing are untouched.
+    fn swap_dip(&self, index: usize, swapped: bool, now: u64) -> f32 {
+        let mut swaps = self
+            .swaps
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if swapped {
+            swaps[index] = Some(now);
+        }
+        match swaps[index].map(|at| logic::swap_dip(now.saturating_sub(at))) {
+            Some(dip) if dip > 0.0 => dip,
+            Some(_) => {
+                swaps[index] = None;
+                0.0
+            }
+            None => 0.0,
+        }
+    }
+
     /// The whole decision: the ride, the config, the held item and the share of the equip
     /// displacement to undo, plus the diagnostic line. Only `render_hand`'s slow path, at most
     /// once every `DECISION_MILLIS`.
