@@ -128,54 +128,6 @@ pub fn lift_factor<S: AsRef<str>>(
     })
 }
 
-/// One tick of the game's 20, in milliseconds.
-pub const TICK_MILLIS: u64 = 50;
-
-/// How long the item-change dip lasts: the game's `HandHeights::tick` lowers a
-/// changed hand by 0.4 a tick for three ticks, then raises it by 0.4 a tick.
-pub const SWAP_TICKS: u64 = 6;
-
-/// The height the game's `HandHeights::tick` gives a hand that just changed its
-/// item, `step` ticks in: `1.0` is fully equipped, `0.0` fully dropped.
-fn swap_height(step: u64) -> f32 {
-    match step {
-        0 => 1.0,
-        1 => 0.6,
-        2 => 0.2,
-        3 => 0.0,
-        4 => 0.4,
-        5 => 0.8,
-        _ => 1.0,
-    }
-}
-
-/// The dip a hand takes when its item changes, in blocks, `elapsed`
-/// milliseconds after the change: the game's own drop and rise, as
-/// `equip_displacement` turns it into a displacement (`(1 - height) * 0.6`).
-///
-/// The busy hand never gets this dip — `HandHeights::tick` ignores the item
-/// change while the hands are busy — so the port replays it on the lifted
-/// hand, and an item change in a boat animates as it does on foot. It starts
-/// and ends at `0`, so it adds nothing once it is over, and a hand that never
-/// changed its item never dips.
-///
-/// The height is interpolated between the two tick heights the elapsed time
-/// falls between, as `HandHeights::interpolated` interpolates the game's own:
-/// a stepped height would move the hand in 0.24-block jumps every 50 ms while
-/// the game's own dip moves smoothly, and that is the small jerk an item
-/// change showed in a boat.
-pub fn swap_dip(elapsed: u64) -> f32 {
-    let ticks = elapsed as f32 / TICK_MILLIS as f32;
-    if ticks >= SWAP_TICKS as f32 {
-        return 0.0;
-    }
-    let step = ticks.floor() as u64;
-    let frame = ticks - step as f32;
-    let from = swap_height(step);
-    let to = swap_height(step + 1);
-    (1.0 - (from + (to - from) * frame)) * ITEM_EQUIP_LIFT
-}
-
 /// The namespace of an identifier, `minecraft` for a bare path.
 pub fn namespace_of(item: &str) -> &str {
     item.split_once(':').map_or("minecraft", |(namespace, _)| namespace)
@@ -274,35 +226,6 @@ mod tests {
         }
         assert_eq!(lift_factor(true, &entries, "minecraft:carrot"), None);
         assert_eq!(lift_factor::<&str>(true, &[], "minecraft:filled_map"), None);
-    }
-
-    /// The dip of an item change replays the game's own: no dip at the moment
-    /// of the change or after six ticks, the deepest at three ticks, and the
-    /// same values `HandHeights::tick` gives.
-    #[test]
-    fn an_item_change_dips_the_hand_as_on_foot() {
-        assert_eq!(swap_dip(0), 0.0);
-        let depths: Vec<f32> = (0..SWAP_TICKS)
-            .map(|step| swap_dip(step * TICK_MILLIS))
-            .collect();
-        for (step, depth) in depths.iter().enumerate() {
-            let expected = (1.0 - [1.0, 0.6, 0.2, 0.0, 0.4, 0.8][step]) * ITEM_EQUIP_LIFT;
-            assert!((depth - expected).abs() < 1e-6, "step {step}: {depth}");
-        }
-        assert_eq!(depths[0], 0.0);
-        assert_eq!(depths[3], ITEM_EQUIP_LIFT, "fully down three ticks in");
-        assert_eq!(swap_dip(SWAP_TICKS * TICK_MILLIS), 0.0);
-        assert_eq!(swap_dip(10_000), 0.0);
-        // Inside a tick the dip moves linearly between the two tick heights, so every frame
-        // gets its own value instead of the same one for 50 ms.
-        let half = swap_dip(TICK_MILLIS / 2);
-        assert!((half - (depths[0] + depths[1]) * 0.5).abs() < 1e-6, "{half}");
-        let mut last = swap_dip(0);
-        for ms in (0..SWAP_TICKS * TICK_MILLIS).step_by(5) {
-            let dip = swap_dip(ms);
-            assert!((dip - last).abs() <= ITEM_EQUIP_LIFT * 0.4 * 5.0 / TICK_MILLIS as f32 + 1e-6);
-            last = dip;
-        }
     }
 
     /// Everything but a map uses the item and arm factor.

@@ -61,26 +61,25 @@ struct Decision {
     factor: Option<f32>,
 }
 
-/// The stack each hand shows, and when it changed last: what the item-change dip is timed from.
+/// The stack each hand shows: an item change drops the hand's cached decision, so the lift reads
+/// the new item at once.
 ///
 /// The stack's `ItemKey` is a number, not a name, so reading it every frame costs no host call.
 #[derive(Clone, Copy, Default)]
-struct Swaps {
+struct Held {
     item: [Option<ItemKey>; 2],
-    changed_at: [Option<u64>; 2],
     seen: [bool; 2],
 }
 
-/// A hand's place in `Swaps`' two entries.
+/// A hand's place in `Held`'s two entries.
 fn hand_index(hand: Hand) -> usize {
     if hand == Hand::Main { 0 } else { 1 }
 }
 
-impl Swaps {
+impl Held {
     /// Records `item` as the stack `hand` shows now; true when the hand already showed another
-    /// one, which starts its item-change dip. A hand seen for the first time records its stack
-    /// without a dip.
-    fn note(&mut self, now: u64, hand: Hand, item: Option<ItemKey>) -> bool {
+    /// one. A hand seen for the first time records its stack without answering a change.
+    fn note(&mut self, hand: Hand, item: Option<ItemKey>) -> bool {
         let index = hand_index(hand);
         if self.seen[index] && self.item[index] == item {
             return false;
@@ -88,18 +87,7 @@ impl Swaps {
         let first = !self.seen[index];
         self.seen[index] = true;
         self.item[index] = item;
-        self.changed_at[index] = Some(now);
         !first
-    }
-
-    /// The dip `hand` takes now, in blocks: none before its first stack and none once the dip is
-    /// over.
-    fn dip(&self, now: u64, hand: Hand) -> f32 {
-        let index = hand_index(hand);
-        if !self.seen[index] {
-            return 0.0;
-        }
-        self.changed_at[index].map_or(0.0, |at| logic::swap_dip(now.saturating_sub(at)))
     }
 }
 
@@ -180,8 +168,8 @@ pub struct Mod {
     /// every frame. One per hand: a map is lifted by 1.2 and everything else by 0.6, and the two
     /// hands can hold different things.
     decisions: Mutex<[Option<Decision>; 2]>,
-    /// The stack each hand shows, for the item-change dip.
-    swaps: Mutex<Swaps>,
+    /// The stack each hand shows: an item change drops its cached decision.
+    held: Mutex<Held>,
 }
 
 impl Default for Mod {
@@ -192,7 +180,7 @@ impl Default for Mod {
             seeded: AtomicBool::new(false),
             diagnostics: Mutex::new(Diagnostics::default()),
             decisions: Mutex::new([None, None]),
-            swaps: Mutex::new(Swaps::default()),
+            held: Mutex::new(Held::default()),
         }
     }
 }
@@ -367,20 +355,19 @@ impl Hooks for Mod {
         let index = hand_index(hand);
         let equip = event.render.equip;
 
-        // A new stack in this hand dips the hand, and the decision below reads the new item at
-        // once instead of holding the old one's share.
+        // A new stack in this hand makes the decision below read the new item at once instead of
+        // holding the old one's share.
         let swapped = self
-            .swaps
+            .held
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .note(now, hand, event.render.stack.map(|stack| stack.item()));
+            .note(hand, event.render.stack.map(|stack| stack.item()));
 
-        // Fully equipped: the game is not dropping this hand, so there is nothing to lift
-        // and no dip to replay — the game animates its own item changes. The cached
-        // decision is dropped here, so the first frame that drops the hand (the first tick
-        // of rowing, or a swap) decides at once instead of reusing a stale `None` for up to
-        // `DECISION_MILLIS`. That stale `None` was the step at the start of the rowing: the
-        // game lowered the hands for two ticks before the mod lifted them back.
+        // Fully equipped: the game is not dropping this hand, so there is nothing to lift.
+        // The cached decision is dropped here, so the first frame that drops the hand (the
+        // first tick of rowing, or a swap) decides at once instead of reusing a stale `None`
+        // for up to `DECISION_MILLIS`. That stale `None` was the step at the start of the
+        // rowing: the game lowered the hands for two ticks before the mod lifted them back.
         if !(equip > 0.0) {
             self.lifting.store(false, Ordering::Relaxed);
             self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index] = None;
@@ -402,16 +389,10 @@ impl Hooks for Mod {
 
         if let Some(factor) = factor {
             // The game's displacement for this frame, undone: the hand sits where a fully
-            // equipped one does, and follows the game's own interpolation while it moves.
+            // equipped one does, and follows the game's own interpolation while it moves. An
+            // item change adds nothing of this mod's own: the new stack shows where the old one
+            // was, with no frozen image of it before an animation.
             event.render.translation[1] += equip * factor;
-            // The item change the busy hand never animates: the game's drop and rise,
-            // interpolated between its tick heights as the game interpolates its own.
-            let dip = self
-                .swaps
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .dip(now, hand);
-            event.render.translation[1] -= dip;
         }
         Flow::Continue
     }
