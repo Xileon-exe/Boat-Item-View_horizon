@@ -158,12 +158,22 @@ fn swap_height(step: u64) -> f32 {
 /// hand, and an item change in a boat animates as it does on foot. It starts
 /// and ends at `0`, so it adds nothing once it is over, and a hand that never
 /// changed its item never dips.
+///
+/// The height is interpolated between the two tick heights the elapsed time
+/// falls between, as `HandHeights::interpolated` interpolates the game's own:
+/// a stepped height would move the hand in 0.24-block jumps every 50 ms while
+/// the game's own dip moves smoothly, and that is the small jerk an item
+/// change showed in a boat.
 pub fn swap_dip(elapsed: u64) -> f32 {
-    let step = elapsed / TICK_MILLIS;
-    if step >= SWAP_TICKS {
+    let ticks = elapsed as f32 / TICK_MILLIS as f32;
+    if ticks >= SWAP_TICKS as f32 {
         return 0.0;
     }
-    (1.0 - swap_height(step)) * ITEM_EQUIP_LIFT
+    let step = ticks.floor() as u64;
+    let frame = ticks - step as f32;
+    let from = swap_height(step);
+    let to = swap_height(step + 1);
+    (1.0 - (from + (to - from) * frame)) * ITEM_EQUIP_LIFT
 }
 
 /// The namespace of an identifier, `minecraft` for a bare path.
@@ -283,8 +293,16 @@ mod tests {
         assert_eq!(depths[3], ITEM_EQUIP_LIFT, "fully down three ticks in");
         assert_eq!(swap_dip(SWAP_TICKS * TICK_MILLIS), 0.0);
         assert_eq!(swap_dip(10_000), 0.0);
-        // Inside a tick the dip holds the tick's own value: no step between frames.
-        assert_eq!(swap_dip(TICK_MILLIS + TICK_MILLIS - 1), depths[1]);
+        // Inside a tick the dip moves linearly between the two tick heights, so every frame
+        // gets its own value instead of the same one for 50 ms.
+        let half = swap_dip(TICK_MILLIS / 2);
+        assert!((half - (depths[0] + depths[1]) * 0.5).abs() < 1e-6, "{half}");
+        let mut last = swap_dip(0);
+        for ms in (0..SWAP_TICKS * TICK_MILLIS).step_by(5) {
+            let dip = swap_dip(ms);
+            assert!((dip - last).abs() <= ITEM_EQUIP_LIFT * 0.4 * 5.0 / TICK_MILLIS as f32 + 1e-6);
+            last = dip;
+        }
     }
 
     /// Everything but a map uses the item and arm factor.

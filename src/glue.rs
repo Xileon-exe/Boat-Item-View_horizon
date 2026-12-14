@@ -375,6 +375,18 @@ impl Hooks for Mod {
             .unwrap_or_else(|e| e.into_inner())
             .note(now, hand, event.render.stack.map(|stack| stack.item()));
 
+        // Fully equipped: the game is not dropping this hand, so there is nothing to lift
+        // and no dip to replay — the game animates its own item changes. The cached
+        // decision is dropped here, so the first frame that drops the hand (the first tick
+        // of rowing, or a swap) decides at once instead of reusing a stale `None` for up to
+        // `DECISION_MILLIS`. That stale `None` was the step at the start of the rowing: the
+        // game lowered the hands for two ticks before the mod lifted them back.
+        if !(equip > 0.0) {
+            self.lifting.store(false, Ordering::Relaxed);
+            self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index] = None;
+            return Flow::Continue;
+        }
+
         let held = self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index];
         let factor = match held {
             Some(decision) if !swapped && now.saturating_sub(decision.at) < DECISION_MILLIS => {
@@ -392,7 +404,8 @@ impl Hooks for Mod {
             // The game's displacement for this frame, undone: the hand sits where a fully
             // equipped one does, and follows the game's own interpolation while it moves.
             event.render.translation[1] += equip * factor;
-            // The item change the busy hand never animates: the game's drop and rise.
+            // The item change the busy hand never animates: the game's drop and rise,
+            // interpolated between its tick heights as the game interpolates its own.
             let dip = self
                 .swaps
                 .lock()
