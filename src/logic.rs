@@ -64,6 +64,125 @@ pub const SWAP_TICK_MILLIS: f32 = 50.0;
 /// A dip under this share cannot be seen: the item change is over.
 pub const SWAP_DIP_MIN: f32 = 0.01;
 
+/// The move that puts the arm under a **one-handed** held map back where
+/// vanilla holds that map, in the hand's own frame (the frame the map and the
+/// hand are drawn in).
+///
+/// Two things move the arm away from the map, and both are exact:
+///
+/// * the hand's lift, `MAP_EQUIP_LIFT * equip` up, which the map needs and the
+///   arm has to give back;
+/// * the arm's own drop, `ITEM_EQUIP_LIFT * equip`, which happens **inside**
+///   the 10° the map arm is turned outwards (`map_arm_poses`), so it is neither
+///   the map's length nor straight down: `0.6 * equip` down the hand's frame
+///   would leave `0.6 * equip * sin(10°)` of it sideways, `0.104 * equip`.
+///
+/// So the move is the negative of both, and `equip = 1` gives
+/// `(-0.104, -0.609, 0)` for the right arm — not `(0, -0.6, 0)`. A two-handed
+/// map needs none of this: its arms sit under `two_handed_map_base`, which
+/// carries the map's own 1.2. The item-change dip moves the hand and both of
+/// its parts together, so it does not enter here.
+pub fn map_arm_move(equip: f32, left: bool) -> [f32; 3] {
+    let side = if left { -1.0 } else { 1.0 };
+    let (turn_sin, turn_cos) = (side * (10.0f32).to_radians()).sin_cos();
+    let dropped = ITEM_EQUIP_LIFT * equip;
+    // `Rz(side * 10°) * (0, -dropped, 0)`: the arm's own drop, turned with it.
+    let drop_x = turn_sin * dropped;
+    let drop_y = -turn_cos * dropped;
+    [-drop_x, -(MAP_EQUIP_LIFT * equip + drop_y), 0.0]
+}
+
+/// A turn of the arm's own draw frame, as three rows.
+#[derive(Clone, Copy, Debug)]
+pub struct Rot([[f32; 3]; 3]);
+
+impl Rot {
+    /// No turn at all.
+    pub const IDENTITY: Self = Self([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+
+    /// `Mat4::from_rotation_x`: a turn about +X, in radians.
+    pub fn x(rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        Self([[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+    }
+
+    /// `Mat4::from_rotation_y`: a turn about +Y, in radians.
+    pub fn y(rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        Self([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    }
+
+    /// `Mat4::from_rotation_z`: a turn about +Z, in radians.
+    pub fn z(rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        Self([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    }
+
+    /// This turn, then `next`: the matrix product `self * next`, as
+    /// `first_person` chains its `Mat4`s.
+    pub fn then(self, next: Self) -> Self {
+        let mut out = [[0.0; 3]; 3];
+        for (row, out_row) in out.iter_mut().enumerate() {
+            for (column, out_cell) in out_row.iter_mut().enumerate() {
+                *out_cell = (0..3).map(|k| self.0[row][k] * next.0[k][column]).sum();
+            }
+        }
+        Self(out)
+    }
+
+    /// `self * v`.
+    pub fn apply(self, v: [f32; 3]) -> [f32; 3] {
+        let mut out = [0.0; 3];
+        for (row, cell) in out.iter_mut().enumerate() {
+            *cell = (0..3).map(|k| self.0[row][k] * v[k]).sum();
+        }
+        out
+    }
+
+    /// `self` turned the other way, for a turn (`self`'s columns are an
+    /// orthonormal basis, so its transpose undoes it).
+    pub fn apply_inverse(self, v: [f32; 3]) -> [f32; 3] {
+        let mut out = [0.0; 3];
+        for (row, cell) in out.iter_mut().enumerate() {
+            *cell = (0..3).map(|k| self.0[k][row] * v[k]).sum();
+        }
+        out
+    }
+}
+
+/// The turn the arm's own frame carries when it holds a one-handed map, with
+/// the hand's pose taken out: `first_person::map_arm_poses` turns the arm by
+/// `Rz(side * 10°)` before `player_arm_pose`, which turns it by
+/// `Ry(side * 45°)`, `Ry(side * swing * 70°)`, `Rz(side * twist * -20°)`,
+/// `Rz(side * 120°)`, `Rx(200°)` and `Ry(side * -135°)`, the two middle ones
+/// from the swing: `swing = sin(sqrt(attack) * pi)`, `twist = sin(attack^2 *
+/// pi)`. `left` is the arm's side, the game's own `left`.
+pub fn map_arm_rotation(left: bool, attack: f32) -> Rot {
+    use std::f32::consts::PI;
+    let side = if left { -1.0 } else { 1.0 };
+    let root = attack.max(0.0).sqrt();
+    let swing = (root * PI).sin();
+    let twist = (attack * attack * PI).sin();
+    Rot::z(side * (10.0f32).to_radians())
+        .then(Rot::y(side * (45.0f32).to_radians()))
+        .then(Rot::y(side * swing * 70.0f32.to_radians()))
+        .then(Rot::z(side * twist * -20.0f32.to_radians()))
+        .then(Rot::z(side * (120.0f32).to_radians()))
+        .then(Rot::x((200.0f32).to_radians()))
+        .then(Rot::y(side * -135.0f32.to_radians()))
+}
+
+/// [`map_arm_move`], turned into the arm's own frame — the frame the draw
+/// hook's `translate` works in.
+///
+/// The hook's pose stack starts at the arm's own pose, which turns the arm by
+/// 120° and more, so a move written in the hand's frame would run along the
+/// arm's tilted axis. This hands back the vector the arm's own turn sends to
+/// `map_arm_move`, so `translate` moves the arm exactly where the map is drawn.
+pub fn map_arm_offset(left: bool, attack: f32, equip: f32) -> [f32; 3] {
+    map_arm_rotation(left, attack).apply_inverse(map_arm_move(equip, left))
+}
+
 /// The share of the lift a hand gives up `millis` after its stack changed: the
 /// game's own dip and rise, played while the hand is held up in a boat.
 ///
@@ -74,6 +193,119 @@ pub const SWAP_DIP_MIN: f32 = 0.01;
 pub fn swap_dip(millis: u64) -> f32 {
     let dip = SWAP_DIP * 0.6_f32.powf(millis as f32 / SWAP_TICK_MILLIS);
     if dip < SWAP_DIP_MIN { 0.0 } else { dip }
+}
+
+/// The vanilla poses this port leans on, for the tests only: `Pose` is a turn and a place composed
+/// the way `first_person` composes its `Mat4`s, so a test can put the map and the arm where the
+/// game puts them, with no game.
+#[cfg(test)]
+pub mod reference {
+    use super::*;
+
+    /// A turn and a place, as a `Mat4`'s top three rows read.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Pose {
+        pub rot: Rot,
+        pub at: [f32; 3],
+    }
+
+    impl Pose {
+        /// A move alone.
+        pub fn moved(by: [f32; 3]) -> Self {
+            Self {
+                rot: Rot::IDENTITY,
+                at: by,
+            }
+        }
+
+        /// A turn alone.
+        pub fn turned(rot: Rot) -> Self {
+            Self {
+                rot,
+                at: [0.0; 3],
+            }
+        }
+
+        /// This pose, then `next`: the matrix product `self * next`.
+        pub fn then(self, next: Self) -> Self {
+            let rotated = self.rot.apply(next.at);
+            Self {
+                rot: self.rot.then(next.rot),
+                at: [
+                    self.at[0] + rotated[0],
+                    self.at[1] + rotated[1],
+                    self.at[2] + rotated[2],
+                ],
+            }
+        }
+
+        /// Where the pose's own origin lands.
+        pub fn origin(self) -> [f32; 3] {
+            self.at
+        }
+    }
+
+    /// `first_person::player_arm_pose`: the bare arm.
+    pub fn player_arm_pose(left: bool, equip: f32, attack: f32) -> Pose {
+        use std::f32::consts::{PI, TAU};
+        let f = if left { -1.0 } else { 1.0 };
+        let deg = |d: f32| d.to_radians();
+        let root = attack.sqrt();
+        let x = -0.3 * (root * PI).sin();
+        let y = 0.4 * (root * TAU).sin();
+        let z = -0.4 * (attack * PI).sin();
+        let z_rot = (attack * attack * PI).sin();
+        let y_rot = (root * PI).sin();
+        Pose::moved([
+            f * (x + 0.640_000_05),
+            y - 0.6 + equip * -0.6,
+            z + -0.719_999_97,
+        ])
+        .then(Pose::turned(Rot::y(deg(f * 45.0))))
+        .then(Pose::turned(Rot::y(deg(f * y_rot * 70.0))))
+        .then(Pose::turned(Rot::z(deg(f * z_rot * -20.0))))
+        .then(Pose::moved([-f, 3.6, 3.5]))
+        .then(Pose::turned(Rot::z(deg(f * 120.0))))
+        .then(Pose::turned(Rot::x(deg(200.0))))
+        .then(Pose::turned(Rot::y(deg(f * -135.0))))
+        .then(Pose::moved([f * 5.6, 0.0, 0.0]))
+    }
+
+    /// `first_person::map_arm_poses(MapHold::OneHanded)`: the arm under a one-handed map.
+    pub fn one_handed_arm_pose(left: bool, equip: f32, attack: f32) -> Pose {
+        let f = if left { -1.0 } else { 1.0 };
+        Pose::moved([f * 0.125, -0.125, 0.0])
+            .then(Pose::turned(Rot::z((f * 10.0f32).to_radians())))
+            .then(player_arm_pose(left, equip, attack))
+    }
+
+    /// `first_person::one_handed_map_pose`: the map in that arm.
+    pub fn one_handed_map_pose(left: bool, equip: f32, attack: f32) -> Pose {
+        use std::f32::consts::{PI, TAU};
+        let invert = if left { -1.0 } else { 1.0 };
+        let root = attack.sqrt();
+        let x_swing = (root * PI).sin();
+        Pose::moved([invert * 0.125, -0.125, 0.0])
+            .then(Pose::moved([
+                invert * 0.51,
+                -0.08 + equip * -1.2,
+                -0.75,
+            ]))
+            .then(Pose::moved([
+                invert * -0.5 * x_swing,
+                0.4 * (root * TAU).sin() - 0.3 * x_swing,
+                -0.3 * (attack * PI).sin(),
+            ]))
+            .then(Pose::turned(Rot::x((x_swing * -45.0f32).to_radians())))
+            .then(Pose::turned(Rot::y(
+                (invert * x_swing * -30.0f32).to_radians(),
+            )))
+    }
+
+    /// The hand's own lift, as `render_hand` applies it.
+    pub fn lift(equip: f32) -> Pose {
+        Pose::moved([0.0, MAP_EQUIP_LIFT * equip, 0.0])
+    }
 }
 
 /// `ClientHandler.modifyHandRender`'s list test: whether `item` is one the
@@ -199,6 +431,108 @@ mod tests {
         assert!(swap_dip(350) < 0.02, "seven ticks is nearly the end");
         assert_eq!(swap_dip(400), 0.0, "eight ticks is the end of the change");
         assert_eq!(swap_dip(10_000), 0.0);
+    }
+
+    /// The arm's own move gives back the map's 1.2 lift and the arm's 0.6 drop
+    /// **as the arm's 10° turn leaves it**: 0.104 sideways and 0.609 down, not
+    /// 0.6 straight down.
+    #[test]
+    fn the_map_arm_move_gives_back_the_lift_and_the_turned_drop() {
+        let sin = (10.0f32).to_radians().sin();
+        let cos = (10.0f32).to_radians().cos();
+        let right = map_arm_move(1.0, false);
+        assert!((right[0] + 0.6 * sin).abs() < 1e-6, "{right:?}");
+        assert!((right[1] + (1.2 - 0.6 * cos)).abs() < 1e-6, "{right:?}");
+        assert!(right[2].abs() < 1e-6);
+        assert!(right[0].abs() > 0.1, "the move leans aside: {right:?}");
+        assert!((right[1] + 0.609).abs() < 0.001, "{right:?}");
+        // The left arm leans the other way, and half the equip is half the move.
+        let left = map_arm_move(1.0, true);
+        assert!((left[0] - 0.6 * sin).abs() < 1e-6, "{left:?}");
+        assert!((left[1] - right[1]).abs() < 1e-6);
+        for k in 0..3 {
+            assert!((map_arm_move(0.5, false)[k] - right[k] / 2.0).abs() < 1e-6);
+        }
+        // Fully equipped: nothing was lifted, nothing moves.
+        assert_eq!(map_arm_move(0.0, false), [0.0, 0.0, 0.0]);
+    }
+
+    /// The move is written in the hand's frame; the draw hook translates in the
+    /// arm's own, so the arm's turn is undone first and must come back exactly.
+    #[test]
+    fn the_map_arm_offset_turns_the_move_into_the_arms_own_frame() {
+        for left in [false, true] {
+            for attack in [0.0, 0.25, 0.5, 1.0] {
+                for equip in [0.0, 0.25, 0.5, 1.0] {
+                    let offset = map_arm_offset(left, attack, equip);
+                    let moved = map_arm_rotation(left, attack).apply(offset);
+                    let wanted = map_arm_move(equip, left);
+                    for k in 0..3 {
+                        assert!(
+                            (moved[k] - wanted[k]).abs() < 1e-4,
+                            "{left} {attack} {equip}: {moved:?} vs {wanted:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // The turn is a real one: the frame's own Y is not the hand's.
+        let own = map_arm_rotation(false, 0.0).apply([0.0, -0.6, 0.0]);
+        assert!(own[0].abs() > 0.1, "the arm's own down leans aside: {own:?}");
+        // Nothing to move, nothing moved, and a turn undoes its own inverse.
+        assert_eq!(map_arm_offset(false, 0.0, 0.0), [0.0, 0.0, 0.0]);
+        for v in [[1.0, 0.0, 0.0], [0.3, -0.7, 1.2]] {
+            let there = map_arm_rotation(true, 0.5).apply_inverse(v);
+            let back = map_arm_rotation(true, 0.5).apply(there);
+            for (a, b) in back.iter().zip(v.iter()) {
+                assert!((a - b).abs() < 1e-5, "{v:?} came back as {back:?}");
+            }
+        }
+        assert_eq!(Rot::IDENTITY.apply([1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]);
+    }
+
+    /// Where the map's attach point sits from the arm's own origin, under the hand's lift and the
+    /// arm's drop. `dropped` off is the port's state before the drop.
+    fn map_to_arm(left: bool, attack: f32, equip: f32, dropped: bool) -> [f32; 3] {
+        use reference::{lift, one_handed_arm_pose, one_handed_map_pose, Pose};
+        let lifted = lift(equip);
+        let map = lifted.then(one_handed_map_pose(left, equip, attack)).origin();
+        let mut arm = lifted.then(one_handed_arm_pose(left, equip, attack));
+        if dropped {
+            arm = arm.then(Pose::moved(map_arm_offset(left, attack, equip)));
+        }
+        let arm = arm.origin();
+        [map[0] - arm[0], map[1] - arm[1], map[2] - arm[2]]
+    }
+
+    /// The map keeps exactly the vanilla held relation to the arm under it, at every `equip` and
+    /// every swing: the drop, in the arm's turned frame, is what stops the two drifting apart.
+    #[test]
+    fn the_map_keeps_its_vanilla_place_under_the_arm() {
+        for left in [false, true] {
+            for attack in [0.0, 0.3, 1.0] {
+                let held = map_to_arm(left, attack, 0.0, true);
+                assert!(held != [0.0; 3]);
+                for equip in [0.0, 0.25, 0.5, 1.0] {
+                    let got = map_to_arm(left, attack, equip, true);
+                    for k in 0..3 {
+                        assert!(
+                            (got[k] - held[k]).abs() < 1e-4,
+                            "{left} {attack} {equip}: {got:?} vs the vanilla {held:?}"
+                        );
+                    }
+                    // Without the move the arm leaves the map by exactly that move.
+                    let loose = map_to_arm(left, attack, equip, false);
+                    let move_ = map_arm_move(equip, left);
+                    for k in 0..3 {
+                        assert!(
+                            (loose[k] - held[k] - move_[k]).abs() < 1e-4,
+                            "{left} {attack} {equip}: the arm left the map at {loose:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
