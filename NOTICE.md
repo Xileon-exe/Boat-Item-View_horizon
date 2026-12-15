@@ -26,7 +26,7 @@ reused under the same LGPL-3.0-only licence.
 - Author: **Xileon-exe**
 - Credits: **50ap5ud5**, author of the original Boat Item View; **Treblero**,
   for the original idea.
-- Version: **0.1.4**
+- Version: **1.0.0**
 - Licence: **LGPL-3.0-only**, the original's, unchanged. The port's source is
   the repository above, under the same licence, as the licence requires.
 - Built against the Horizon mod API (`mod_api`) of a Horizon game checkout;
