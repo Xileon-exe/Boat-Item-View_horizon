@@ -5,6 +5,7 @@
 - **Boat Item View** — <https://modrinth.com/mod/boat-item-view> —
   <https://github.com/50ap5ud5/BoatItemView>
 - Author: **50ap5ud5**
+- Copyright © **50ap5ud5**, the original Boat Item View.
 - Original idea: **Treblero** (<https://www.twitch.tv/treblero>)
 - Licence: **LGPL-3.0-only** (GNU Lesser General Public License v3.0 only),
   as stated on the Modrinth project and in the jar's `fabric.mod.json`
@@ -24,6 +25,7 @@ reused under the same LGPL-3.0-only licence.
 
 - **Boat Item View for Horizon** — <https://github.com/Xileon-exe/Boat-Item-View_horizon>
 - Author: **Xileon-exe**
+- Copyright © **Xileon-exe**, the Horizon port.
 - Credits: **50ap5ud5**, author of the original Boat Item View; **Treblero**,
   for the original idea.
 - Version: **1.0.0**
@@ -34,13 +36,8 @@ reused under the same LGPL-3.0-only licence.
 
 The languages the original ships are kept as they are, except for the hover
 explanations it left in English: those are translated in
-`assets/boatiview/lang/` (see [PARITY.md](PARITY.md), "Languages").
+`assets/boatiview/lang/`.
 
 0.1.4 is a compatibility rebuild against Horizon build `11cd443`: the same
 code, the same behaviour, the same languages, built again because the game
 changed its backend interfaces. No feature and no fix is added.
-
-0.1.3 adds a diagnostic file, `horizon-mod-data/boatiview/render_hand.txt`,
-written by the mod itself while a hand is drawn: it holds no game data and no
-personal data, only the hand's equip value and the vehicle the player rides.
-See [PARITY.md](PARITY.md) row 28.

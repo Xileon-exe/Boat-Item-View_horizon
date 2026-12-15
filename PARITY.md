@@ -37,7 +37,7 @@ intent, a difference named in the row), **blocked**, **out of scope**.
 | 25 | The bundled Cloth Config jar, the access widener, the `boatiview.*.json` mixin configs | the jar | out of scope | Java-only loader machinery; nothing to port |
 | 26 | The mod's icon and description | `icon.png`, `fabric.mod.json` | ported | the original's icon as `icon.png` at the root of the package (Horizon has no icon key: the file is found by name, 512 × 512, 168 154 bytes, under its 512 × 512 / 256 KiB limit); its name, version and description in `horizon-mod.toml` |
 | 27 | Nothing: the original keeps only the listed items, so a player holding anything else sees nothing | this port | this port's own option | `whitelist_only` (`logic::DEFAULT_WHITELIST_ONLY`, `false`): off, `logic::lift` lifts every hand — the item, an item of a mod, an empty hand — and on, the list filters exactly as row 4. The test sits in the decision, never in the drawing path, so all four cases leave through the same function |
-| 28 | Nothing: no way to tell which condition of the lift held | this port | this port's own diagnostic | `render_hand` writes `horizon-mod-data/boatiview/render_hand.txt`: the `equip` value, the ride (`no_local_player`, `on_foot`, `vehicle:<id>`) and the lift, at most one line a second and only when that state changes or 10 s pass. The file holds the last 24 lines and is rewritten, so it cannot grow |
+| 28 | Nothing: no way to tell which condition of the lift held | this port | this port's own diagnostic | `render_hand` keeps a small diagnostic in memory, with the `equip` value, the ride (`no_local_player`, `on_foot`, `vehicle:<id>`) and the lift. The 1.0.0 package does not write a file: the entries stay in memory and are not saved to disk |
 
 ## What was not verified
 
@@ -51,8 +51,7 @@ row 3 (the list's matching, the defaults, the lift numbers, the config file,
 loaded and `show_hands = true`, the item still dropped out of view while
 rowing. Its guard read a movement key, the camera entity and the vehicle in
 one chain and returned silently when one answered nothing, so any of the three
-could stop it. 0.1.3 drops the key read, reads the local player first, and
-leaves the same file above so the running game says which condition holds.
+could stop it. 0.1.3 drops the key read and reads the local player first.
 
 0.1.4 is a rebuild of 0.1.3 against Horizon build `11cd443` (Nightly
 2026-12-06), whose backend interfaces changed. The code and the behaviour are

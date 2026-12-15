@@ -21,7 +21,7 @@ Boat Item View is a client mod for [Horizon](https://github.com/horizon-rust/hor
 
 When you paddle a boat, the game lowers both hands out of view and you cannot see what you hold. The mod keeps the hand up, so the item, the map or the bare arm stays on screen while you row. It is for players who travel by boat and want to see their map, their sword or their food.
 
-It draws on the client only, sends nothing and changes nothing in the world. Some servers may disallow client mods: check their rules before you play.
+It draws on the client only, sends nothing and changes nothing in the world. Some servers disallow client mods, and their anticheat may warn, kick or ban you: check the server's rules and anticheat risks before you play.
 
 ## What it does
 
@@ -47,7 +47,6 @@ A held map is placed exactly as in vanilla: in the main hand with an empty off h
 - **The original's config file.** `config/boatiview/client.toml` keeps the original's names, defaults and comments, and the Mods-page toggle writes the same `show_hands` value the file holds.
 - **The map gets its own number, and its arms get theirs.** A held map's pose drops by `equip * 1.2` where an item's drops by `equip * 0.6`; the port lifts each hand by its own value, so a map is placed exactly. A map in the main hand with an empty off hand is held with **both** hands, and its arms carry that same 1.2: nothing to do. A one-handed map's arms drop by 0.6 only, and inside the arm's own 10° turn, so the port moves them back by the map's 1.2 and by that turned 0.6 — `(-0.104, -0.609, 0)` at `equip = 1`, not `(0, -0.6, 0)` — written in the hand's frame and turned into the arm's own, since the arm's pose turns its frame by 120° and more. A test builds the two vanilla poses and holds the map's place over the arm at every `equip`.
 - **A decision, not a read per frame.** The ride, the config and the held item are read a few times a second and the lift follows the frame's own `equip`, so a slow frame does not become a jump.
-- **A diagnostic file.** `horizon-mod-data/boatiview/render_hand.txt` records the `equip` value, the ride and the lift, at most one line a second, so a report from the game says which condition held.
 - **8 languages, 26 unit tests.** The tests cover the list's matching, the defaults, the lift numbers, the map arms' drop and its frame, the map's place under the arm (from the two vanilla poses), the config file and the item-change dip; they need no game.
 
 ## Install
@@ -95,7 +94,7 @@ horizon-mod.toml        mod manifest and the package pin
 Cargo.toml              Rust crate and pinned SDK build
 ```
 
-See [`NOTICE.md`](NOTICE.md) and [`PARITY.md`](PARITY.md) for the full attribution and the parity ledger.
+See [`NOTICE.md`](NOTICE.md) for the full attribution.
 
 ## Contributors
 
