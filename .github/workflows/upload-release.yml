@@ -1,0 +1,21 @@
+name: Upload release asset
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download package and verify sha256
+        run: |
+          curl -fsSL https://boatiview-019-nz6s8l-preview.freebuff.site/boatiview.hmod -o boatiview.hmod
+          echo "08fd0708d50f656dc418b47caa5251c11a5d18026009243cb3d081515b8a8774  boatiview.hmod" | sha256sum -c -
+          test "$(stat -c%s boatiview.hmod)" = "3530430"
+      - name: Upload asset to release v1.0.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload v1.0.0 boatiview.hmod --repo Xileon-exe/Boat-Item-View_horizon --clobber
