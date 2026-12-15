@@ -22,11 +22,11 @@ intent, a difference named in the row), **blocked**, **out of scope**.
 | 10 | An empty hand is `minecraft:air`, so `*`, `minecraft:*` and `minecraft:air` keep it too | `BuiltInRegistries.ITEM.getKey(ItemStack.EMPTY.getItem())` | ported | an absent `render.stack` is `logic::EMPTY_ITEM`, the same value the list is matched against; the bare arm is lifted by the same 0.6, and shown by default (row 27) |
 | 11 | Default: `show_hands = true` | `BConfig$BClientConfig` | ported | `logic::DEFAULT_SHOW_HANDS`; the file and the Mods-page toggle both default to true |
 | 12 | Default list: `["minecraft:filled_map"]` | `BConfig$BClientConfig` | ported | `logic::DEFAULT_WHITELISTED_ITEMS`; checked into `logic`'s tests |
-| 13 | The file is `config/boatiview/client.toml`, with its two keys and their comments | `@Config(name="boatiview")`, `@Config(name="client")`, `@Comment` | ported | `Hooks::register_configs` writes `boatiview/client.toml` with `config::DEFAULT_TEXT` (same keys, order, comments), read by `config_loading`/`config_reloading` |
+| 13 | The file is `config/boatiview/client.toml`, with its two keys and their comments | `@Config(name=\"boatiview\")`, `@Config(name=\"client\")`, `@Comment` | ported | `Hooks::register_configs` writes `boatiview/client.toml` with `config::DEFAULT_TEXT` (same keys, order, comments), read by `config_loading`/`config_reloading` |
 | 14 | `show_hands` is switchable from a config screen | Cloth Config + Mod Menu integration | approximated | a Mods-page toggle under the original's label and tooltip. The file's own `show_hands` still switches the feature off, so editing the file keeps working; the feature shows when both are on |
 | 15 | The item list is editable from a config screen | Cloth Config `List<String>` | approximated | a list is not a Horizon setting kind (toggle, choice, range, colour); it stays in the file, as the original's README documents. The hover explanation exists as the original's lang key, and as the file's comment |
 | 16 | The stack shown is the **held** stack, even if the renderer still shows the old one for a tick | `showHandItem(itemstack, …)` writes `itemStackMainHand` | approximated | the port reads the stack the hand displays (`render.stack`). Horizon replaces it with the held one once the hand is down (a few ticks into rowing), so the two agree whenever the hand is down; mid-swap the old stack is what is lifted. An item change while rowing plays the game's own drop and rise at once (0.1.9): the hand gives up `logic::swap_dip` of the lift, the renderer's 0.4-of-the-height dip rising by a 0.4 lerp a tick, so the new item animates as a fully equipped one does, with no delay and no frozen image |
-| 17 | A held map (`minecraft:filled_map`) | `renderMapHand` / `renderOneHandedMap` / `renderTwoHandedMap` | approximated | a map's pose drops by `equip * 1.2` where an item's drops by `equip * 0.6`, and one pose is lifted per hand: the map is placed exactly, and the arms under it sit `equip * 0.6` higher than the original places them |
+| 17 | A held map (`minecraft:filled_map`) | `renderMapHand` / `renderOneHandedMap` / `renderTwoHandedMap` | ported | a map's pose drops by `equip * 1.2` where an item's drops by `equip * 0.6`, and one pose is lifted per hand: the map is placed exactly. Which of the two map poses the game draws is `MapHold::of`: a map in the **main hand with an empty off hand** is held with both hands, every other map with one. A two-handed map's arms sit under `two_handed_map_base`, which carries the map's own 1.2, so they come back with the map and need nothing. The arms under a **one-handed** map drop by 0.6 only (`map_arm_poses`), and inside the arm's own 10° turn, so the map's own lift leaves them out of place by two moves: back down by the map's 1.2 and by the arm's turned 0.6 — for the right arm at `equip = 1`, `(-0.104, -0.609, 0)`, not `(0, -0.6, 0)`. `render_arm` leaves vanilla's arm out and draws the player's own arm from the arm's origin, moved by `logic::map_arm_move`, and `logic::map_arm_offset` turns that move from the hand's frame into the arm's own (the draw hook translates after the arm's turn, 120° and more). `logic::tests::the_map_keeps_its_vanilla_place_under_the_arm` builds both vanilla poses and checks the relation at every `equip`. When the skin sprite or the arm layer answers nothing, vanilla's arm is left as it is |
 | 18 | A bare main hand (no item) shows its arm | `renderPlayerArm` | ported | the empty main hand's arm is lifted by `equip * 0.6`, exactly its own displacement |
 | 19 | `showAsInteractable`, other hands, invisible players, the mouth/off-hand geometry | vanilla paths untouched by the mixin | ported | the port changes one translation and nothing else; every other path is the game's own |
 | 20 | Nothing is changed on the server, and the item cannot be used while rowing | the original's README and code | ported | the mod has no server hook and one client hook; `hands_busy` still blocks use in the game |
@@ -58,3 +58,27 @@ leaves the same file above so the running game says which condition holds.
 2026-12-06), whose backend interfaces changed. The code and the behaviour are
 the same: the lift is not fixed, and rows 1–3 still need a boat, an item and an
 eye.
+
+0.1.9 answers the 2026-12-13 report on Horizon Nightly `7ec3f5b`: the animation
+of an item change while rowing plays at once, the start of the rowing is right,
+and nothing crashes, but a held map showed with its hand offset. That offset is
+row 17's: the map was placed exactly by a lift of the map's own 1.2, and the
+arms under a one-handed map, which drop by 0.6, came up 0.6 over the map. The
+first try moved the arm down its own frame's Y and the 2026-12-15 report shows
+why that is not enough: the arm's pose turns that frame by 120° and more, so the
+move leaned aside and the hand stayed off the map, low and left of it. The arm
+now moves down the hand's frame (`logic::map_arm_offset`), the frame the map is
+drawn in. Rows 1–3, 17, 18 and 28 still need a boat, an item and an eye.
+
+1.0.0 is the first stable release. It is 0.2.0 with no behaviour change, verified in game on Horizon Nightly `7ec3f5b`: the hand while rowing, the item change and the held map with its arms work in game.
+
+0.2.0 answers the 2026-12-15 report on the same build: the map still floated,
+and two faults were behind it. The port read `MapHold::of` the other way round:
+a map in the main hand with an empty off hand is held with **both** hands, and
+its arms already carry the map's 1.2, so the port's 0.6 moved those arms below
+the map. And where one hand does hold the map, the move was wrong: the arm's own
+0.6 drop happens inside its 10° turn, so it is 0.609 down and 0.104 aside, not
+0.6 down. The test now follows `MapHold::of`, the move is `logic::map_arm_move`,
+and `logic::tests::the_map_keeps_its_vanilla_place_under_the_arm` builds both
+vanilla poses to hold the map's place over the arm at every `equip`. Row 17
+still needs a boat, an eye and both holds.
