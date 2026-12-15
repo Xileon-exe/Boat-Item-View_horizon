@@ -16,8 +16,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use mod_api::{
     self, ClientHost, Config, ConfigFile, ConfigKind, ConfigLoadingEvent, ConfigPath,
-    ConfigReloadingEvent, Flow, Hand, Hooks, HostSide, ItemKey, ItemStack, RegisterConfigsEvent,
-    Registrar, RegistrationContext, RenderHandEvent, SettingSpec,
+    ConfigReloadingEvent, Flow, Hand, Hooks, HostSide, ItemKey, ItemStack, ModelPart,
+    RegisterConfigsEvent, Registrar, RegistrationContext, RenderArmEvent, RenderHandEvent,
+    SettingSpec,
 };
 
 use crate::config::{self, ClientConfig};
@@ -34,6 +35,20 @@ const SHOW_HANDS_TOOLTIP: &str = "boatiview.configuration.show_hands.tooltip";
 
 /// Every vanilla boat and raft id ends in one of these.
 const BOAT_SUFFIXES: [&str; 2] = ["_boat", "_raft"];
+
+/// The player's first-person arm layers, by arm width: the wide arm first, the
+/// slim one second, as `ClientHost::local_player_arm_skin` reports the width.
+/// Baked once each: the game reads a vanilla layer no mob has from the
+/// resources on every call.
+const ARM_LAYERS: [&str; 2] = ["minecraft:player#main", "minecraft:player_slim#main"];
+
+/// The arm parts of those layers, by hand side: the left arm's part is
+/// `left_arm`, the right `right_arm`, as `PlayerModel` names them.
+const ARM_PARTS: [&str; 2] = ["right_arm", "left_arm"];
+
+/// The arm's own share of a first-person pose's turn outwards
+/// (`first_person_arm`: 0.1 radians, the sign the side's own).
+const ARM_TURN: f32 = 0.1;
 
 /// The diagnostic file, in the mod's own `horizon-mod-data/boatiview/`.
 const DIAG_FILE: &str = "render_hand.txt";
@@ -59,6 +74,11 @@ struct Decision {
     /// The share, not the lift: the game interpolates `equip` for every frame, so the lift itself
     /// stays smooth while this decision is reused.
     factor: Option<f32>,
+    /// Whether this hand shows a map held **one-handed**: the map's pose drops by the map's own
+    /// 1.2, but the arm under it drops by 0.6, so that arm has to come back down after the hand's
+    /// lift (`logic::map_arm_move`). False for a two-handed map, whose arms sit under the map's
+    /// own pose.
+    one_handed_map: bool,
 }
 
 /// The stack each hand shows: an item change drops the hand's cached decision, so the lift reads
@@ -69,6 +89,16 @@ struct Decision {
 struct Held {
     item: [Option<ItemKey>; 2],
     seen: [bool; 2],
+}
+
+/// The map hand's own equip displacement and swing, for the arm drawn under a one-handed map:
+/// `logic::map_arm_offset` turns the arm by both.
+#[derive(Clone, Copy, Default)]
+struct ArmDrop {
+    /// The hand's own equip displacement, the very value the map's pose is dropped by.
+    equip: f32,
+    /// The hand's swing, as `render_hand` read it for the map's own hand.
+    swing: f32,
 }
 
 /// A hand's place in `Held`'s two entries.
@@ -173,6 +203,15 @@ pub struct Mod {
     /// When each hand last got a new stack, in `ClientHost::millis`: the game's
     /// item-change dip is played from there while the hand is held up.
     swaps: Mutex<[Option<u64>; 2]>,
+    /// The equip displacement and swing of the arms drawn after this hand's
+    /// `render_hand`, when it holds a one-handed map (`logic::map_arm_offset`),
+    /// nothing for every other hand. The game draws a held map's arms right
+    /// after the hand whose pose covers them, through `render_arm`.
+    arm_drop: Mutex<ArmDrop>,
+    /// The player's arm models, baked once each: wide first, then slim. The
+    /// arms under a one-handed map are drawn from these when the hand's lift is
+    /// undone for them, so the hand holds the map where vanilla draws it.
+    arm_models: Mutex<[Option<ModelPart>; 2]>,
 }
 
 impl Default for Mod {
@@ -185,6 +224,8 @@ impl Default for Mod {
             decisions: Mutex::new([None, None]),
             held: Mutex::new(Held::default()),
             swaps: Mutex::new([None, None]),
+            arm_drop: Mutex::new(ArmDrop::default()),
+            arm_models: Mutex::new([None, None]),
         }
     }
 }
@@ -359,6 +400,10 @@ impl Hooks for Mod {
         let index = hand_index(hand);
         let equip = event.render.equip;
 
+        // The arms drawn after this hand start with nothing to undo; a one-handed map sets the
+        // drop below, once the lift it belongs to is known.
+        self.set_arm_drop(ArmDrop::default());
+
         // A new stack in this hand makes the decision below read the new item at once instead of
         // holding the old one's share.
         let swapped = self
@@ -379,15 +424,18 @@ impl Hooks for Mod {
         }
 
         let held = self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index];
-        let factor = match held {
+        let (factor, one_handed_map) = match held {
             Some(decision) if !swapped && now.saturating_sub(decision.at) < DECISION_MILLIS => {
-                decision.factor
+                (decision.factor, decision.one_handed_map)
             }
             _ => {
-                let factor = self.decide(host, equip, event.render.stack);
-                self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index] =
-                    Some(Decision { at: now, factor });
-                factor
+                let (factor, one_handed_map) = self.decide(host, equip, event.render.stack, hand);
+                self.decisions.lock().unwrap_or_else(|e| e.into_inner())[index] = Some(Decision {
+                    at: now,
+                    factor,
+                    one_handed_map,
+                });
+                (factor, one_handed_map)
             }
         };
 
@@ -399,12 +447,95 @@ impl Hooks for Mod {
             // The game's displacement for this frame, undone: the hand sits where a fully
             // equipped one does, and follows the game's own interpolation while it moves.
             event.render.translation[1] += equip * factor * (1.0 - dip);
+            if one_handed_map {
+                // The arms under a one-handed map drop by 0.6 where the map drops by 1.2, so the
+                // map's own lift leaves them too high. They are drawn by `render_arm` right after
+                // this hand: tell it how far they come back down, and with which swing, since the
+                // arm's own frame turns the move (the swing is the same value the game draws the
+                // arm with).
+                self.set_arm_drop(ArmDrop {
+                    equip,
+                    swing: event.render.swing,
+                });
+            }
         }
         Flow::Continue
+    }
+
+    /// The arms under a one-handed held map, drawn by the game just after that hand's pose is
+    /// applied.
+    ///
+    /// The hand's lift is the map's own displacement, but an arm under a one-handed map drops by
+    /// half of that, so vanilla's arm lands too high — the arm comes up over
+    /// the map instead of staying behind it. The game draws that arm from its own origin and lets
+    /// a mod move what it draws, so this draws the player's arm there, moved back down by that
+    /// share, and leaves vanilla's out. The map, its update and its item change are untouched: this
+    /// only moves the arm under it.
+    ///
+    /// That move is `logic::map_arm_move` — back by the map's 1.2 lift and by the arm's own 0.6
+    /// drop, which happens inside the arm's 10° turn — written in the hand's frame, then turned
+    /// into the arm's own frame by `logic::map_arm_offset`, since the draw hook translates after
+    /// that turn. `logic::tests::the_map_keeps_its_vanilla_place_under_the_arm` builds both vanilla
+    /// poses and holds the map's place over the arm at every `equip`.
+    ///
+    /// Every read and bake is checked, and vanilla's arm stays whenever one answers nothing: an
+    /// arm at the wrong height is the bug being fixed, but no arm at all would be worse.
+    fn render_arm(&self, host: &dyn ClientHost, event: &mut RenderArmEvent<'_>) -> Flow {
+        let ArmDrop { equip, swing } = *self
+            .arm_drop
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !(equip > 0.0) {
+            return Flow::Continue;
+        }
+        let Some((sprite, slim)) = host.local_player_arm_skin() else {
+            return Flow::Continue;
+        };
+        let Some(arm) = self.arm_model(host, slim, event.left) else {
+            return Flow::Continue;
+        };
+        event.draw.translate(logic::map_arm_offset(event.left, swing, equip));
+        if event.draw.model_part(&arm, sprite, 0xFFFFFF) {
+            // The arm is drawn where vanilla draws it; leave vanilla's own arm out.
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
     }
 }
 
 impl Mod {
+    /// The player's arm part for `slim` or wide, its widths baked once per session.
+    fn arm_model(&self, host: &dyn ClientHost, slim: bool, left: bool) -> Option<ModelPart> {
+        let slot = usize::from(slim);
+        let mut models = self
+            .arm_models
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let model = match models[slot].as_ref() {
+            Some(model) => model,
+            None => {
+                let baked = host.bake_layer(ARM_LAYERS[slot])?;
+                models[slot].insert(baked)
+            }
+        };
+        let mut arm = model.get_child(ARM_PARTS[usize::from(left)])?.clone();
+        // `first_person_arm`'s own pose: no pitch or yaw, and the arm turned outwards on its own
+        // side by 0.1 radians.
+        arm.x_rot = 0.0;
+        arm.y_rot = 0.0;
+        arm.z_rot = if left { -ARM_TURN } else { ARM_TURN };
+        Some(arm)
+    }
+
+    /// Records how far the arms drawn after this hand come back down, and with which swing.
+    fn set_arm_drop(&self, drop: ArmDrop) {
+        *self
+            .arm_drop
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = drop;
+    }
+
     /// Starts the item-change dip for `hand` on a stack change, and answers the share of the
     /// lift the hand gives up on this frame.
     ///
@@ -430,10 +561,17 @@ impl Mod {
     }
 
     /// The whole decision: the ride, the config, the held item and the share of the equip
-    /// displacement to undo, plus the diagnostic line. Only `render_hand`'s slow path, at most
-    /// once every `DECISION_MILLIS`.
-    fn decide(&self, host: &dyn ClientHost, equip: f32, stack: Option<&ItemStack>) -> Option<f32> {
+    /// displacement to undo, whether that item is a map held one-handed, plus the diagnostic
+    /// line. Only `render_hand`'s slow path, at most once every `DECISION_MILLIS`.
+    fn decide(
+        &self,
+        host: &dyn ClientHost,
+        equip: f32,
+        stack: Option<&ItemStack>,
+        hand: Hand,
+    ) -> (Option<f32>, bool) {
         let ride = ride(host);
+        let mut one_handed_map = false;
         let factor = 'lift: {
             if !(equip > 0.0) {
                 // Fully equipped: the game is not dropping this hand, so
@@ -461,14 +599,25 @@ impl Mod {
             // Every case goes through the same decision: `whitelist_only` off
             // lifts whatever the hand holds, an empty hand included; on, the
             // list is the original's filter.
-            break 'lift logic::lift_factor(
+            let factor = logic::lift_factor(
                 config.whitelist_only,
                 &config.whitelisted_items,
                 &item,
             );
+            // `first_person::MapHold::of`: a map in the **main hand with an empty off hand** is
+            // held with both hands; every other map — the off hand's, or the main hand's with
+            // something in the off hand — with one. The two poses differ exactly here: a
+            // two-handed map's arms sit under `two_handed_map_base`, which carries the map's own
+            // 1.2, so they need nothing; a one-handed map's arms drop 0.6 and come back down by
+            // their own share. Reading this the other way round pushed a two-handed map's arms
+            // below the map, and the map floated over the hand (the 2026-12-15 report).
+            let off_hand_empty = host.local_held_stack(Hand::Off).is_none();
+            one_handed_map =
+                item == logic::MAP_ITEM && !(hand == Hand::Main && off_hand_empty);
+            break 'lift factor;
         };
         self.diagnose(host, equip, &ride, factor.map(|share| share * equip));
-        factor
+        (factor, one_handed_map)
     }
 }
 
