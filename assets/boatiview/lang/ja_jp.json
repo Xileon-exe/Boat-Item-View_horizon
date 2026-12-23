@@ -1,0 +1,13 @@
+{
+  "boatiview.configuration.client": "ボートアイテムビュー クライアント",
+  "boatiview.configuration.section.boatiview.client.toml": "クライアント設定",
+  "boatiview.configuration.section.boatiview.client.toml.title": "クライアント設定",
+  "boatiview.configuration.show_hands": "移動中のボートでアイテムを表示",
+  "boatiview.configuration.show_hands.tooltip": "ボートの移動中に手持ちのアイテムを表示するかどうかを切り替えます",
+  "boatiview.configuration.title": "ボートアイテムビュー",
+  "boatiview.configuration.whitelisted_items": "移動中のボートで表示するアイテム",
+  "boatiview.configuration.whitelisted_items.tooltip": "ボートの移動中も手に残すアイテムです。「modid:*」でそのMODのすべてのアイテム、「*」ですべてのアイテムを残します。",
+  "text.autoconfig.boatiview.option.clientConfig.show_hands": "移動中のボートでアイテムを表示",
+  "text.autoconfig.boatiview.option.clientConfig.whitelisted_items": "移動中のボートで表示するアイテム",
+  "text.autoconfig.boatiview.title": "ボートアイテムビュー"
+}

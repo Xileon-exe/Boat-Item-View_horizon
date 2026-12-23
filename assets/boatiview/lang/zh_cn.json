@@ -1,7 +1,7 @@
 {
-  "boatiview.configuration.client": "Boat Item View Client",
-  "boatiview.configuration.section.boatiview.client.toml": "Client settings",
-  "boatiview.configuration.section.boatiview.client.toml.title": "Client settings",
+  "boatiview.configuration.client": "划船物品显示（客户端）",
+  "boatiview.configuration.section.boatiview.client.toml": "客户端设置",
+  "boatiview.configuration.section.boatiview.client.toml.title": "客户端设置",
   "boatiview.configuration.show_hands": "在移动的船中渲染手持物品",
   "boatiview.configuration.show_hands.tooltip": "切换船移动时是否渲染手中的物品",
   "boatiview.configuration.title": "划船物品显示",
