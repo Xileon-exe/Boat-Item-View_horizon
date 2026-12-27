@@ -47,7 +47,7 @@ A held map is placed exactly as in vanilla: in the main hand with an empty off h
 - **The original's config file.** `config/boatiview/client.toml` keeps the original's names, defaults and comments, and the Mods-page toggle writes the same `show_hands` value the file holds.
 - **The map gets its own number, and its arms get theirs.** A held map's pose drops by `equip * 1.2` where an item's drops by `equip * 0.6`; the port lifts each hand by its own value, so a map is placed exactly. A map in the main hand with an empty off hand is held with **both** hands, and its arms carry that same 1.2: nothing to do. A one-handed map's arms drop by 0.6 only, and inside the arm's own 10° turn, so the port moves them back by the map's 1.2 and by that turned 0.6 — `(-0.104, -0.609, 0)` at `equip = 1`, not `(0, -0.6, 0)` — written in the hand's frame and turned into the arm's own, since the arm's pose turns its frame by 120° and more. A test builds the two vanilla poses and holds the map's place over the arm at every `equip`.
 - **A decision, not a read per frame.** The ride, the config and the held item are read a few times a second and the lift follows the frame's own `equip`, so a slow frame does not become a jump.
-- **8 languages, 26 unit tests.** The tests cover the list's matching, the defaults, the lift numbers, the map arms' drop and its frame, the map's place under the arm (from the two vanilla poses), the config file and the item-change dip; they need no game.
+- **9 languages, 26 unit tests.** The tests cover the list's matching, the defaults, the lift numbers, the map arms' drop and its frame, the map's place under the arm (from the two vanilla poses), the config file and the item-change dip; they need no game.
 
 ## Install
 
@@ -89,7 +89,7 @@ src/lib.rs     the mod entry point
 src/glue.rs    the hooks: the lift, the item-change dip, the map's arms, the config and the diagnostic
 src/logic.rs   pure rules: the list, the lift numbers, the dip curve, the map arm move
 src/config.rs  the config file, its defaults and its parser
-assets/boatiview/lang/  the settings text (8 files)
+assets/boatiview/lang/  the settings text (9 files)
 horizon-mod.toml        mod manifest and the package pin
 Cargo.toml              Rust crate and pinned SDK build
 ```
