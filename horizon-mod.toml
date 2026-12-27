@@ -1,6 +1,6 @@
 id = "boatiview"
 name = "Boat Item View"
-version = "1.0.3"
+version = "1.0.4"
 description = "View your held items whilst you sit in a moving boat!"
 authors = ["Xileon-exe", "50ap5ud5"]
 license = "LGPL-3.0-only"
