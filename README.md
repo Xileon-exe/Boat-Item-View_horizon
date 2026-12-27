@@ -6,7 +6,7 @@
 
 [![Horizon](https://img.shields.io/badge/Horizon-26.4.1-2cc4d6?style=flat-square)](https://github.com/horizon-rust/horizon)
 [![Minecraft](https://img.shields.io/badge/Minecraft-Java%2026.4.1-62b47a?style=flat-square)](https://www.minecraft.net)
-[![Nightly](https://img.shields.io/badge/nightly-2026--12--23%204d72ee1-8957e5?style=flat-square)](#install)
+[![Nightly](https://img.shields.io/badge/nightly-2026--12--27%20050b304-8957e5?style=flat-square)](#install)
 [![Version](https://img.shields.io/badge/version-1.0.3-2cc4d6?style=flat-square)](https://github.com/Xileon-exe/Boat-Item-View_horizon/releases)
 [![Licence](https://img.shields.io/badge/licence-LGPL--3.0--only-blue?style=flat-square)](LICENSE)
 
@@ -56,7 +56,7 @@ A held map is placed exactly as in vanilla: in the main hand with an empty off h
 3. Enable **Boat Item View** in **Options → Mods** if it is not already on.
 4. Press **Play**.
 
-The package is compiled against the pinned Nightly, Horizon build `4d72ee1` (Nightly 2026-12-23). A package built for another build is refused at load time: install the version that names the build you play.
+The package is compiled against the pinned Nightly, Horizon build `050b304` (Nightly 2026-12-27). A package built for another build is refused at load time: install the version that names the build you play.
 
 ## Settings
 
@@ -80,7 +80,7 @@ cargo horizon-mod build --wasm
 
 This writes `target/horizon-mod/boatiview.hmod`. `cargo horizon-mod check` builds it for the host and for `wasm32` and reports what it uses of the API. `cargo test` runs the 26 unit tests; they need no game and no host.
 
-The build is pinned to Horizon `4d72ee1`. To follow a newer Nightly, update the SDK pin in `Cargo.toml` (`[package.metadata.horizon]`) and the `sha512` in `horizon-mod.toml` after the rebuild, then run `cargo horizon-mod check` again.
+The build is pinned to Horizon `050b304`. To follow a newer Nightly, update the SDK pin in `Cargo.toml` (`[package.metadata.horizon]`) and the `sha512` in `horizon-mod.toml` after the rebuild, then run `cargo horizon-mod check` again.
 
 ### Project layout
 
