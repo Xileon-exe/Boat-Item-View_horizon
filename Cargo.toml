@@ -1,6 +1,6 @@
 [package]
 name = "boatiview"
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 rust-version = "1.99"
 description = "View your held items whilst you sit in a moving boat!"
@@ -18,4 +18,4 @@ horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 
 # The SDK build this mod is made for: `cargo horizon-mod update` moves it.
 [package.metadata.horizon]
-sdk = "050b30414bdb49c022cc73e0bcdee6af25f6ea6a"
+sdk = "32847fd831fbc510add5a2596e3350a8df2d0790"
